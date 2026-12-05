@@ -181,6 +181,21 @@ The function Z_g satisfies Z_g(i) = i + Z_g(−i), Z_g(p i) = p Z_g(i) for p the
 
 *Proof sketch.* F_q^× is cyclic, so |F_q| is F_{1^{q−1}}. The addition formula follows by factoring g^i out of g^i + g^j. The first identity is commutativity, the second is additivity of Frobenius, and the third is the condition 1 + g^i = 0. Conversely, the operation defined by the formula has identity 0 and is distributive over the multiplication by construction, since shifting exponents commutes with it; the remaining axioms are the stated identities. ∎
 
+**Proposition 14′ (the Zech axioms).** Let C = Z/(q−1) ∪ {−∞}, with −∞ absorbing for addition, and let Z be a function from Z/(q−1) to C. Define g^i ⊕ g^j = g^(i + Z(j − i)) and x ⊕ 0 = x. Then ⊕ makes {0} ∪ ⟨g⟩ a field with the given multiplication if and only if:
+
+1. **(Z1) Commutativity.** Z(k) = k + Z(−k) for all k.
+2. **(Z2) Inverses.** There is a unique h with Z(h) = −∞ (h = (q−1)/2 for q odd, h = 0 for q even); it is the exponent of −1.
+3. **(Z3) Associativity.** For all x, y with Z(x) and Z(y − x) finite:
+
+   Z(x) + Z(y − Z(x)) = Z(x + Z(y − x)),
+
+   where an argument or value equal to −∞ is absorbing.
+4. **(Z3′) Boundary cases.** If x = h, then Z(h + Z(y − h)) = y for y ≠ 0. If y = x + h and x ≠ h, then Z(x) + Z(y − Z(x)) = 0.
+
+*Proof sketch.* Distributivity holds by construction, since multiplying by g^k shifts every exponent by k. Multiplying by g^(−a) therefore reduces associativity of a, b, c to the triple (1, g^x, g^y) with x = b − a and y = c − a. The left side is (1 ⊕ g^x) ⊕ g^y = g^(Z(x)) ⊕ g^y = g^(Z(x) + Z(y − Z(x))). The right side is 1 ⊕ (g^x ⊕ g^y) = 1 ⊕ g^(x + Z(y − x)) = g^(Z(x + Z(y − x))). Equating exponents gives (Z3). The boundary cases are the ones in which an intermediate sum is 0, where the formula is not defined: (1 ⊕ g^h) ⊕ g^y = g^y for the first, and 1 ⊕ (g^x ⊕ g^(x+h)) = 1 for the second. Commutativity of ⊕ is exactly i + Z(j − i) = j + Z(i − j), which is (Z1). With 0 neutral, ⊕ associative and commutative, every element having a negative by (Z2), and multiplication distributing, the structure is a commutative ring in which every nonzero element is a unit, that is, a field. ∎
+
+*Check in F₇, g = 3.* The powers are 3⁰ = 1, 3¹ = 3, 3² = 2, 3³ = 6, 3⁴ = 4, 3⁵ = 5, and the Zech values are Z(0) = 2, Z(1) = 4, Z(2) = 1, Z(3) = −∞, Z(4) = 5, Z(5) = 3. For x = 1, y = 2: the left side is Z(1) + Z(2 − 4) = 4 + Z(4) = 9 ≡ 3 (mod 6), and the right side is Z(1 + Z(1)) = Z(5) = 3. For x = 3 (the exponent of −1) and y = 1, the first boundary case gives Z(3 + Z(4)) = Z(8) = Z(2) = 1 = y. For x = 1, y = 4 (so g^y = −g^x), the second gives Z(1) + Z(4 − 4) = 4 + 2 ≡ 0.
+
 **Proposition 15 (the additive pole at the closed points).** For each prime p, reduction mod p is a monoid homomorphism ρ_p : |Z| → |F_p| = F_{1^{p−1}} whose zero set is pZ. For integers n and m, ρ_p(n + m) is determined by ρ_p(n), ρ_p(m) and the Zech logarithm of F_p. Consequently:
 
 1. The additive structure of Z is carried by the family (Z_{g_p})_p of Zech functions, one per closed point of Spec Z. A sum n + m is determined by its residues at any finite set of primes whose product exceeds 2|n + m|, and each residue is computed by the corresponding Zech function.
