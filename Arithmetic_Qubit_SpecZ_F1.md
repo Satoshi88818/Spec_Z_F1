@@ -1,0 +1,178 @@
+# Formalising the Arithmetic Qubit up to Spec Z
+
+*The number-theoretic transcription of the 1D mechanism, stated as definitions and propositions and carried exactly as far as the scheme Spec Z. Proof sketches are given where the argument is short; nothing here goes beyond Spec Z, and Section 7 reduces the structure downward to F₁.*
+
+## 0. Scope and Conventions
+
+- **Established mathematics** is stated as a Proposition with a proof sketch.
+- **Modeling choices** are stated as a Definition and marked as such.
+- **Stopping point.** The last object is the scheme Spec Z with its closed points and generic point. The archimedean place, Arakelov completion and the Hilbert-Pólya problem lie beyond it and are not claimed.
+
+Notation: N* = {1, 2, 3, …}; P is the set of primes; v_p is the p-adic valuation; ℓ²(X) is the Hilbert space with orthonormal basis indexed by X.
+
+## 1. Level 0: The Two Poles
+
+The two poles are the two operations of the ring Z. Multiplication is organised by primes, addition is not. Make this exact with the divisor map
+
+div : Z \ {0} → ⊕_{p ∈ P} N, div(n) = (v_p(n))_p.
+
+**Proposition 1 (tension).**
+
+1. div(nm) = div(n) + div(m), so div is a monoid homomorphism from (Z \ {0}, ×).
+2. For addition, only the ultrametric inequality holds: v_p(n + m) ≥ min(v_p(n), v_p(m)) for every p, with equality when v_p(n) ≠ v_p(m).
+3. div(n + m) is not a function of div(n) and div(m): div(1 + 1) = [2], while div(1) = 0 and div(1) + div(1) = 0; likewise div(2 + 3) = [5] although div(2) = [2] and div(3) = [3].
+
+*Proof sketch.* (1) and (2) are properties of valuations. (3) is the example given. ∎
+
+So the multiplicative pole is captured completely by the divisor, while the additive pole survives only as an inequality at each prime. This is the formal content of "irreducible tension".
+
+**Definition 1 (conservation law).** The conservation law is unique factorization: the multiset of primes of a product is the sum of the multisets of its factors. This is Proposition 1(1) together with injectivity of div on positive integers.
+
+## 2. Level 1: The Qubit Chain
+
+**Proposition 2 (Fundamental Theorem of Arithmetic as a monoid isomorphism).** The map n ↦ (v_p(n))_p is an isomorphism of monoids (N*, ×) ≅ ⊕_{p ∈ P} (N, +), the free commutative monoid on P.
+
+**Definition 2 (Fock space and multiplicative Hamiltonian).** Let H = ℓ²(N*). By Proposition 2, H ≅ ⊗'_p ℓ²(N), the restricted tensor product over primes with reference vector e₁ (the vacuum). Let N_p be the number operator of mode p and set
+
+H_mult e_n = (log n) e_n = Σ_p (log p) N_p e_n,
+
+with domain {a ∈ ℓ² : Σ (log n)² |a_n|² < ∞}.
+
+**Proposition 3.** H_mult is self-adjoint and non-negative with pure point spectrum {log n : n ∈ N*}, every eigenvalue simple, and compact resolvent.
+
+*Proof sketch.* H_mult is diagonal in the basis (e_n). The values log n are distinct and tend to infinity, giving simplicity and compact resolvent. ∎
+
+**The qubit chain.** On the subspace spanned by square-free n, N_p ∈ {0, 1}, and
+
+ℓ²({square-free n}) ≅ ⊗'_p C² ≅ Λ(ℓ²(P)),
+
+the fermionic Fock space over the set of primes. One qubit per prime; the Jordan-Wigner map is the identification of the tensor product with the exterior algebra.
+
+## 3. Level 2: The Dictionary with Spec Z
+
+Spec Z is the set of prime ideals of Z: one closed point (p) for each prime p, with residue field F_p, and one generic point (0), with residue field Q. Closed sets are the finite sets of closed points and the whole space.
+
+| Arithmetic-qubit object | Object on Spec Z |
+| --- | --- |
+| Prime p, mode p | Closed point x_p = (p) |
+| Chain of qubits | Set of closed points |
+| Occupation number N_p of n | Multiplicity v_p(n) of x_p in div(n) |
+| Basis vector e_n | Effective Cartier divisor D_n cut out by the ideal nZ |
+| Vacuum e₁ (seed) | Empty divisor, ideal (1), support ∅ |
+| Energy log n | log N(D_n), where N(D) = size of Γ(D, O_D) = n |
+| Square-free n | Reduced closed subscheme, a finite set of closed points |
+| Energy of one qubit, log p | log of the size of the residue field F_p |
+
+**Proposition 4 (divisors and Fock space).**
+
+1. Effective Cartier divisors on Spec Z correspond bijectively to n ∈ N*, via D ↦ the positive generator of its ideal.
+2. There is an exact sequence 1 → {±1} → Q^× → Div(Spec Z) → 0, where Div(Spec Z) is free abelian on the closed points.
+3. H = ℓ²(Div₊(Spec Z)) and H_mult is the operator log N of the norm of the divisor, i.e. the arithmetic degree.
+
+*Proof sketch.* Z is a principal ideal domain, so every nonzero ideal is nZ for a unique n ≥ 1 and is invertible, hence an effective Cartier divisor. The sequence (2) is unique factorization in Q with units {±1}; Pic(Spec Z) = 0 gives surjectivity. (3) combines (1) with Definition 2. ∎
+
+This is the exact sense in which the multiplicative pole lives on the points of Spec Z, while the additive pole lives in the global sections, Γ(Spec Z, O) = Z.
+
+**Proposition 5 (the shift is nonlocal on Spec Z).** For every n ≥ 1, the supports of div(n) and div(n + 1) are disjoint sets of closed points.
+
+*Proof.* gcd(n, n + 1) = 1, so no prime divides both. ∎
+
+The additive shift therefore moves every divisor to one with no closed point in common. In the physical model this is the statement that the coupling is not nearest-neighbor.
+
+## 4. Level 3: The Tension Hamiltonian
+
+**Definition 3.** Let S e_n = e_{n+1} on H, and for λ ≥ 0
+
+H_λ = H_mult − λ (S + S†).
+
+S is an isometry, so B = S + S† is bounded and self-adjoint with ‖B‖ ≤ 2.
+
+**Proposition 6 (self-adjointness).** H_λ is self-adjoint on the domain of H_mult, bounded below by −2λ, and has compact resolvent.
+
+*Proof sketch.* A bounded symmetric perturbation of a self-adjoint operator is self-adjoint on the same domain (Kato-Rellich with relative bound 0). Compact resolvent is preserved under bounded perturbation. ∎
+
+This closes the first item of the earlier checklist.
+
+**Proposition 7 (spectral stability).** Order the eigenvalues of H_λ increasingly as μ₁ ≤ μ₂ ≤ …. Then
+
+|μ_k − log k| ≤ 2λ for all k.
+
+*Proof sketch.* Min-max principle and ‖λB‖ ≤ 2λ. ∎
+
+**Proposition 8 (the threshold is exact and stable).** Let Z_λ(β) = Σ_k e^(−β μ_k). Then
+
+e^(−2λβ) ζ(β) ≤ Z_λ(β) ≤ e^(2λβ) ζ(β),
+
+so Z_λ(β) < ∞ if and only if β > 1, for every λ.
+
+*Proof.* Apply Proposition 7 and Z₀(β) = Σ_k k^(−β) = ζ(β), which converges exactly for β > 1. ∎
+
+The critical inverse temperature β_c = 1 does not depend on the strength of the additive coupling. This is the formal counterpart of the percolation threshold, and it is exact.
+
+## 5. Level 4: The Partition Function as the Zeta Function of Spec Z
+
+**Proposition 9.** For Re β > 1,
+
+Tr e^(−β H_mult) = Σ_{D ∈ Div₊} N(D)^(−β) = Π_{x closed} (1 − #κ(x)^(−β))^(−1) = ζ(β),
+
+where κ(x) is the residue field of the closed point x. This is the Hasse-Weil zeta function of the scheme Spec Z. For the square-free sector the trace is Π_x (1 + #κ(x)^(−β)) = ζ(β) / ζ(2β).
+
+*Proof sketch.* The first equality is Proposition 4. The Euler product is Proposition 2: the sum over N* factorizes over the free generators. Since #κ(x_p) = p, the product is the Euler product of ζ. ∎
+
+**Entropy.** The number of divisors of norm at most x is ⌊x⌋, so the microcanonical entropy is S(E) = log ⌊e^E⌋ = E + O(e^(−E)). The slope dS/dE = 1 gives the Hagedorn value β_H = 1, matching Proposition 8.
+
+## 6. Status of the Three Resolutions at the Spec Z Level
+
+| Question | Formal statement on Spec Z | Status |
+| --- | --- | --- |
+| Scale (Resolution A) | Spec Z is the terminal object of the category of schemes, so every scheme maps to it uniquely and no external scale exists. The only scale-like datum is the norm N(x) = #κ(x) of a closed point. | Established |
+| Time (Resolution B) | The flow σ_t generated by H_mult acts by n^(it) on e_n: time is log of the norm of the divisor. | Definition, intrinsic |
+| Threshold | β_c = 1, exact and independent of λ (Proposition 8). | Established |
+| Continuum limit (Resolution C) | Not reached at this level. | Outside scope |
+
+## 7. Reduction to F₁
+
+F₁ has no single agreed definition (Deitmar, Borger, Toën-Vaquié and Connes-Consani each give one). This section uses two: Deitmar's monoid schemes, where the reduction forgets addition, and Borger's Λ-rings, where it is a descent that keeps addition under a compatibility condition.
+
+**Definition 4 (forgetful reduction).** For a ring R let |R| = (R, ×) be its multiplicative pointed monoid, with 0 absorbing. For a pointed monoid M let Z[M] be its monoid ring modulo the relation identifying 0_M with 0.
+
+**Proposition 10 (adjunction).** Hom_Ring(Z[M], R) ≅ Hom_Mon(M, |R|), naturally in M and R. The counit Z[|R|] → R is the evaluation map, sending a formal sum of elements to their actual sum, so its kernel records exactly the additive information that |R| discards.
+
+*Proof sketch.* A ring map out of Z[M] is determined by its restriction to M, which must be multiplicative and send 0_M to 0; conversely every such monoid map extends linearly. ∎
+
+**Proposition 11 (what survives at λ = 0).** The monoid |Z| has units {±1}, and |Z| / {±1} ≅ {0} ∪ N^(P), the free commutative monoid on the primes with an absorbing zero.
+
+1. Propositions 1(1) and 2 survive unchanged: div is the monoid isomorphism of unique factorization.
+2. H_mult and the qubit chain survive: H = ℓ²(N^(P)), Proposition 3 holds, and the square-free sector is still ⊗'_p C².
+3. The partition function is still Σ over the monoid of weight^(−β), equal to ζ(β) once the weight below is supplied, with β_c = 1 (Proposition 8 at λ = 0).
+
+**Proposition 12 (what is lost).**
+
+1. **The additive sector.** The shift S, the unitaries e(r), Propositions 1(2), 1(3), 5, 6 and 7, and the whole λ-dependence disappear. The Hamiltonian is free and there is no tension.
+2. **The intrinsic energy.** On Spec Z the norm N(x) = #κ(x) = p comes from the residue field. F₁ has no residue field of size p, so the weight must be supplied as a monoid homomorphism w : N^(P) → (R_{>0}, ×) with w(p) = p. The choice w(p) = p is what produces ζ. The claim in Section 6 that no external scale exists therefore holds on Spec Z but not at the F₁ level: there the scale is an added datum.
+3. **The shape of the spectrum.** An ideal I of |Z| is prime when its complement is a submonoid. Since an ideal has a complement closed under taking divisors, the complement of a proper prime ideal is {±1}·⟨T⟩ for a subset T ⊆ P. Hence Spec |Z| is in bijection with the power set of P: the generic point is T = P (the zero ideal), each prime p gives the atom with T = P \ {p}, and there is a single closed point, the ideal of non-units. This differs from Spec Z, which has one closed point per prime; there the primes become atoms directly above the generic point.
+
+**Proposition 13 (Borger's Λ-ring route).** A Λ-ring structure on a torsion-free ring R is a family of commuting ring endomorphisms ψ_p, one per prime, with ψ_p(x) ≡ x^p mod pR. Z carries a unique such structure, ψ_p = id, by Fermat's little theorem. In Borger's approach this is descent data to F₁.
+
+*Reading.* The commutation of the ψ_p is the arithmetic form of independent prime modes. Unlike the monoid route, addition is retained: the congruence ψ_p(x) ≡ x^p mod p is where the additive structure interacts with the multiplicative one, so the tension survives as a compatibility condition and not as a perturbation. ∎
+
+| Component | Spec Z (ring) | F₁, monoid route | F₁, Λ-ring route |
+| --- | --- | --- | --- |
+| Poles | + and × both present | × only | + kept, tied to × by ψ_p(x) ≡ x^p mod p |
+| Modes | Closed points (p) | Free monoid N^(P); atoms of Spec | Commuting Frobenius lifts ψ_p |
+| Energy log p | Intrinsic, log #κ(x) | Supplied weight w(p) = p | Supplied (norm of the lift) |
+| Tension, λ(S + S†) | Present | Absent | Encoded as a congruence |
+| Partition function | ζ(β), Hasse-Weil | ζ(β) given w | ζ(β) given the weight |
+| Threshold | β_c = 1, stable in λ | β_c = 1 | β_c = 1 |
+
+The reduction therefore preserves the free-mode structure and the exact threshold, and it discards the interaction between the poles and the intrinsic scale.
+
+## 8. Where the Formalisation Stops
+
+The object reached is Spec Z: its closed points carry the qubit chain, its effective divisors carry the Fock space, its norm carries the energy, and its Hasse-Weil zeta function is the partition function. Three things lie beyond it:
+
+1. **The archimedean place.** Adjoining the place at infinity (Arakelov geometry) supplies the Gamma factor that completes ζ to the symmetric function ξ.
+2. **The spectral operator.** Whether a self-adjoint operator exists whose spectrum is the set of zeta zeros (Hilbert-Pólya) is not addressed here.
+3. **Entanglement.** An entanglement entropy across the prime-mode tensor factors for a specified initial state has not been defined; Section 5 uses microcanonical entropy only.
+
+Nothing in this document proves the Riemann hypothesis or any other open conjecture.
