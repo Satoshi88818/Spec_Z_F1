@@ -1,0 +1,12 @@
+Within this framework, an integer is a global element of Spec Z̄ whose finite energy is non-negative at every prime, and whose archimedean energy is then forced by the product formula. This is a reading of the standard definition in the document's terms, and it doesn't replace it.
+
+**The definition.** An integer is a rational number n with ε_p(n) = v_p(n) log p ≥ 0 at every prime p. In other words, Z = {x ∈ Q : |x|_p ≤ 1 for all p}. Its archimedean energy ε_∞(n) = −log |n| is not free, because energy neutrality (Proposition 17) forces Σ_v ε_v(n) = 0.
+
+**What each level contributes**
+- **F₁ (identity).** A positive integer is a finite multiset of primes, an element of the free monoid ⊕_p N. This gives unique factorization and multiplication, and nothing else.
+- **Spec Z (addition).** The same integer is an effective divisor: a formal sum of closed points (p), with norm n. Spec Z adds the ring structure. Through the Zech functions, n determines its residues n mod p at every prime, and sums are computed from those residues (Proposition 15).
+- **Archimedean place (size and sign).** The integer is a point x = n on the real line, with energy −log n. This supplies magnitude, order and the sign ±1, which the divisor cannot see. It is also where addition fails to be ultrametric, with the defect log 2 (Proposition 19).
+
+**Special cases.** The units ±1 are the kernel of the divisor map. Zero is the absorbing element: it vanishes at every prime, so it has no divisor and no finite energy.
+
+In short, an integer is a prime multiset (F₁), carrying residues mod every prime (Spec Z), pinned to one point on the real line (∞), with the finite and archimedean energies summing to zero.
