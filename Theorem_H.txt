@@ -1,0 +1,103 @@
+# Theorem H: Archimedean Calibration and the Feedback Loop
+
+*A formal statement, with proofs, of how the archimedean place calibrates the framework and what that calibration does to every stage of the loop weights → lengths → addition → zeta → zeros → weights. It extends Theorem G (how addition is introduced): there the calibration e_p = p·1 was found to be the only datum selecting the usual addition, and here that datum is followed through the whole loop.*
+
+## 0. Status and scope
+
+- **Proved here:** Parts 1 to 5 (Section 4), by short arguments.
+- **Tested numerically:** every part, in `aq/calibration.py` (19 checks, all passing). Part 6 is **numerical evidence only**.
+- **Not claimed:** that a miscalibrated weight system has no analytic continuation, no zeros on a line, or no functional equation. Such systems (Beurling's generalized primes) have a large literature, and nothing from it is used or contradicted here. The theorem says what *this framework's* chain of identities needs from the calibration, not what every Euler product does.
+- **Not claimed:** any explanation of why the real embedding of the integers has this particular form.
+
+## 1. Setting
+
+Let P be the set of primes, M = ⊕_{p∈P} N the free monoid on P, and e_p its generators. A **weight system** is a map c : P → (1, ∞), with c_p → ∞ and Σ_p c_p^(−β) < ∞ for β > 1. It defines
+
+- the weight of an element, w_c(e) = Π c_p^(e_p) ∈ R_{>0};
+- **local energies** ε_p^c(n) = v_p(n) log c_p at each prime, and ε_∞(n) = −log |n| at the archimedean place, where |n| is the usual absolute value of the integer n;
+- the **generalized integers** S_c = {w_c(e) : e ∈ M} and the **zeta function** ζ_c(β) = Π_p (1 − c_p^(−β))^(−1);
+- the **completion** Λ_c(β) = Z_∞(β) ζ_c(β), with Z_∞(β) = π^(−β/2) Γ(β/2) from the Gaussian e^(−πx²).
+
+The system is **calibrated** if c_p = p for every prime p. Write N(x_p) = #F_p = p for the norm of the closed point x_p of Spec Z.
+
+**The loop.**
+
+| Stage | Object | What it takes from the previous stage |
+| --- | --- | --- |
+| L1 | Weights c_p (the archimedean input) | none: this is the free datum |
+| L2 | Lengths k log c_p and local energies | the weights |
+| L3 | Addition ⊕ on M, the ring Z, residue fields F_p | the weights (Theorem G) |
+| L4 | Euler product ζ_c and completion Λ_c | the weights and the Gaussian |
+| L5 | Zeros of Λ_c | the completed function |
+| L6 | Explicit formula: lengths read off the zeros | the zeros |
+| L7 | Weights recovered, to be compared with L1 | the lengths |
+
+**Calibration** is the condition that the loop is consistent: the weights recovered at L7 equal the weights supplied at L1, and every other stage that uses the size of a prime agrees about it.
+
+## 2. How calibration happens at the archimedean place
+
+The archimedean place is the only place where the F₁ generators receive a *size*. At a finite place the size of a prime is intrinsic: the residue field F_p has p elements, whatever one chooses. At ∞ the size is supplied by a map M → R_{>0}, and four conditions pin it down:
+
+1. **K1, size.** w(e_p) = p. The generator labelled p is the p-fold sum of 1 (Theorem G, relation e_p = p·1).
+2. **K2, weight equals norm.** w(e_p) = N(x_p) = #F_p. Two independent definitions of the size of p, one from the real line and one from the residue field, agree.
+3. **K3, the energy ledger balances.** For every integer n, Σ_v ε_v(n) = 0: the finite energies Σ_p v_p(n) log c_p equal log |n|. This is the product formula.
+4. **K4, normalization of the archimedean mode.** The lattice Z has covolume 1, the additive character is e^(−2πix), and the Gaussian e^(−πx²) is self-dual. The scale parameter of the Gaussian is 1.
+
+Parts 1 and 3 below show that K1 to K3 are the same condition, and Part 3 shows what K4 controls.
+
+## 3. The theorem
+
+**Theorem H.** For weight systems c as in Section 1:
+
+1. **(Equivalent forms.)** The following are equivalent: (a) c_p = p for all p (K1); (b) the product formula Σ_p v_p(n) log c_p = log n holds for all n ∈ N* (K3); (c) c_p = N(x_p) for all p (K2). Moreover, defect(n) = Σ_p v_p(n) log(c_p / p) is the exact failure of K3, and evaluating at n = q prime gives defect(q) = log(c_q / q).
+2. **(Two levels of calibration.)** ζ_c = ζ on Re β > 1 if and only if the multiset {c_p} equals the set of primes. In particular, permuting the labels of the primes changes nothing in ζ_c, Λ_c or their zeros, while it changes the product formula (K3) and the addition (Theorem G).
+3. **(The archimedean normalization.)** (a) If the Gaussian is rescaled to e^(−πλ²x²), then Λ_λ(β) = λ^(−β) Λ(β), hence Λ_λ(β) / Λ_λ(1 − β) = λ^(1 − 2β), and the reflection symmetry of the completion holds only for λ = 1. (b) For the calibrated system S_c = N*, and Jacobi's identity θ(y) = y^(−1/2) θ(1/y) holds for θ(y) = Σ_{s ∈ S_c ∪ −S_c ∪ {0}} e^(−πs²y).
+4. **(Propagation.)** If K1 fails, then: (i) K3 fails, with the defect of Part 1; (ii) for integer weights, the relations e_p = c_p·1 give a monoid embedding onto N* exactly when c is a bijection onto the primes, and the induced addition is the usual one exactly when c_p = p (Theorem G); (iii) ζ_c ≠ ζ unless the multiset is right (Part 2), so Λ_c ≠ Λ and the zero sets differ unless Λ_c = Λ.
+5. **(Loop closure.)** The multiset of nontrivial zeros of the calibrated system determines ξ, hence ζ, hence the multiset of weights. Concretely, the explicit formula reconstructs the prime powers: a smoothed combination of the zeros has bumps exactly at x = p^k, of height proportional to log p / p^(k/2). So the weights recovered at L7 equal the weights supplied at L1.
+6. **(Sensitivity, numerical only.)** The arithmetic form P_c(F), built from the primes, Γ_R and the poles with lengths log c_p, equals Σ_ρ |F̃(γ)|² for c = id. For test functions F whose calibrated value is small, perturbing the weights by a relative amount 10⁻³ or more makes P_c(F) negative in roughly half of random trials; for test functions with a large calibrated value, the same perturbations do not.
+
+## 4. Proofs
+
+**Proof of Part 1.** (a) ⇒ (b): for n = Π p^(v_p), Σ v_p log p = log n. (b) ⇒ (a): take n = q prime; then log c_q = log q. (a) ⇔ (c): N(x_p) = #F_p = p. The defect formula is the definition rewritten. ∎
+
+**Proof of Part 2.** If the multisets agree, the Euler products agree. Conversely, take logarithms: log ζ_c(β) = Σ_p Σ_{k≥1} c_p^(−kβ) / k, a generalized Dirichlet series with exponents k log c_p. Write m(x) for the number of p with log c_p = x. Equality for all β > 1 and uniqueness of generalized Dirichlet series give, for every λ, F(λ) = Σ_k m(λ/k) / k, the same for c and for the primes. Because c_p → ∞, the exponents form a discrete set, and solving m(λ) = F(λ) − Σ_{k≥2} m(λ/k)/k by induction on λ determines m. So m is the same for both systems. The statement on permutations follows because a permutation does not change the multiset, while Part 1 shows that K3 sees the labels: at n = 2 the defect is log(σ(2)/2) ≠ 0 for any σ with σ(2) ≠ 2. ∎
+
+**Proof of Part 3.** (a) Substituting x ↦ x/λ gives Z_{∞,λ}(β) = λ^(−β) Z_∞(β), so Λ_λ(β) = λ^(−β) Λ(β). Using Λ(β) = Λ(1 − β) gives Λ_λ(β) / Λ_λ(1 − β) = λ^(−β) / λ^(−(1−β)) = λ^(1 − 2β). (b) S_c = N* for c = id, so θ is the classical theta function and Jacobi's identity is Poisson summation over Z for the self-dual Gaussian. ∎
+
+**Proof of Part 4.** (i) is Part 1. (ii) is Theorem G, Parts 3 and 4. (iii) is Part 2. ∎
+
+**Proof of Part 5.** The completed function satisfies ξ(β) = ξ(0) Π_ρ (1 − β/ρ) with ξ(0) = 1/2, the product taken over the zeros in pairs (Hadamard). So the zeros determine ξ, and ζ(β) = 2ξ(β) / (β(β − 1) Γ_R(β)). The Dirichlet series −ζ′/ζ = Σ Λ(n) n^(−β) has unique coefficients, which are supported exactly on the prime powers with value log p. For the concrete reconstruction, use the explicit formula (Proposition 33) with the test function h(r) = e^(−ar²) cos(r u₀), for which g(u) = [G(u − u₀) + G(u + u₀)] / 2 with G(u) = e^(−u²/4a) / (2√(πa)). The zero side is 2 Σ_{γ>0} e^(−aγ²) cos(γu₀). Rearranging,
+
+pole terms + archimedean terms − (zero side) = Σ_n Λ(n) n^(−1/2) [G(log n − u₀) + G(log n + u₀)].
+
+The left side uses only the zeros and the smooth terms from the poles and Γ_R. The right side is a sum of bumps of width √(2a) at u₀ = log n, of height log p / p^(k/2) · G(0) at n = p^k. ∎
+
+**Part 6** is a numerical statement; Section 5 gives the tests.
+
+## 5. What was tested
+
+All tests are in `aq/calibration.py`. Test errors found and fixed along the way: the swap test originally used n = 6, for which the defect is exactly zero because the swap preserves the product of the two swapped weights; the generalized integers originally omitted the identity element 1; the integration range for the archimedean term was too short; and the Gaussian-scale quadrature was inaccurate near a singularity before the substitution x = t^(1/b).
+
+| Part | Test | Result |
+| --- | --- | --- |
+| 1 | defect(n) = 0 for all n ≤ 3000 when c = id; swap 2↔3 gives defect 0.4055 at n = 2; 0.1 percent perturbation gives 1.0e-3; defect(q) = log(c_q/q) for all primes q < 200 | pass |
+| 2 | Swapping labels 2↔3: Euler product unchanged (difference 0). A 0.1 percent weight perturbation: difference 4.65e-4 at β = 2 | pass |
+| 3(a) | Λ_λ(β)/Λ_λ(1 − β) = λ^(1−2β) for λ = 1, 1.1, 0.7 and β = 0.3, 0.5, 0.75, relative error below 1e-20 | pass |
+| 3(b) | Generalized integers 1 … 12 satisfy Jacobi to 1e-12. With weights perturbed by 1e-3, the relative violation is 1.3e-5; by 1e-2, 4.6e-5 | pass |
+| 5 | Bumps reconstructed from 150 zeros agree with the direct prime-power sum to 4.6e-11 (peak height about 9.65). Peaks at x = 2.002, 2.998, 3.999, 5.003, 7.001, 8.004, 9.007, 11.001, 12.988 for the prime powers 2, 3, 4, 5, 7, 8, 9, 11, 13. Peak heights match log p / p^(k/2) within 0.2 percent | pass |
+| 6 | F centered at κ = 17.5, s = 1 (between the zeros at 14.13 and 21.02): calibrated P = 1.016e-4 (equal to the zero side). Perturbed weights: 10/30, 16/30, 19/30 negative at relative perturbation 1e-4, 1e-3, 1e-2. F at κ = 23, calibrated P = 0.236: 0/30 negative at 1e-4 and 1e-3 | pass (evidence, not proof) |
+
+## 6. Reading the loop
+
+1. **The input is archimedean.** L1 is the only free datum in the loop. Everything downstream consumes the size of a prime.
+2. **K1 to K3 are one condition.** Setting the weight to the integer p, equating it with the residue-field cardinality, and balancing the energy ledger are the same statement (Part 1).
+3. **Two layers.** The multiset of weights is detected by ζ and the zeros (Part 2, Part 5). The assignment of weights to generators is detected only by addition and the product formula (Theorem G, Part 1). The zeros cannot see the labelling.
+4. **The Gaussian scale is a separate calibration.** K4 does not constrain the weights, but without it the reflection symmetry of Λ fails (Part 3a). It sets the unit of length so that the lattice Z has covolume 1.
+5. **The loop closes.** From the zeros alone the prime powers, and hence the weights, are recovered (Part 5). For the calibrated system the recovered weights agree with the supplied ones to better than 1 percent in the test, and the explicit formula says the agreement is exact.
+6. **Why the loop is stiff.** Part 6 shows that the arithmetic form built from perturbed lengths can fail to be positive when its calibrated value is small. Positivity of that form is the content of the reported proof of the Riemann hypothesis, so the stability of that result depends on the weights being exactly the primes.
+
+## 7. Limits
+
+- Part 6 is numerical. It does not show that every miscalibration yields negative values, and it does not show anything about the behaviour of ζ_c for non-integer weights beyond the tested cases.
+- The test perturbs the prime side of the explicit formula only, keeping the pole and Γ_R terms fixed. It tests the dependence of the arithmetic form on the lengths, not a full alternative universe.
+- Nothing here derives K1 from a deeper principle.
