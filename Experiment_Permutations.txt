@@ -1,0 +1,49 @@
+# Experiment: Permuting the F₁ Prime Monoid to Trigger Archimedean Calibration and Generate Odd Perfect Numbers
+
+*Run on 11 December 2026. Code: `aq/experiment_permutation.py`. Result: the experiment produces numbers that look like odd perfect numbers in the raw labels, and zero genuine ones.*
+
+## 1. Design
+
+**Step 1, permute.** Draw a random permutation φ of the first 31 primes (2 up to 127). This is the freedom Theorem G, Part 2 identifies in the F₁ prime monoid: relabelling which generator carries which prime. The permuted structure has addition n ⊕ m = φ⁻¹(φ(n) + φ(m)), so 1 ⊕ 1 = φ⁻¹(2). A number n is **perfect in the structure** when Σ_{d|n} φ(d) = 2φ(n), equivalently when φ(n) is an ordinary perfect number.
+
+**Step 2, read the images.** The structure-perfect numbers coming from the four even perfect numbers are φ⁻¹(6), φ⁻¹(28), φ⁻¹(496), φ⁻¹(8128).
+
+**Step 3, trigger the calibration.** The archimedean place reads the weights c_q = φ(q). The product formula (Theorem H, Part 1) gives the defect log(φ(q)/q) at each prime, which is nonzero for every moved prime. The calibration step relabels by the inverse and restores φ = id.
+
+**Step 4, count two kinds of "odd".**
+- **Raw-odd:** not divisible by the raw integer 2.
+- **Structure-odd:** not divisible by the structure's own 1 ⊕ 1 = φ⁻¹(2).
+
+## 2. Results
+
+| Quantity | Result |
+| --- | --- |
+| Permutations drawn | 1500 |
+| Images structure-perfect (sum of φ(d) = 2φ(n)) | all 1500 |
+| Permutations with raw-odd structure-perfect numbers | 1463 of 1500, exactly those with φ⁻¹(2) ≠ 2 |
+| Raw-odd structure-perfect numbers produced | 5655 in total |
+| **Structure-odd structure-perfect numbers produced** | **0** |
+| Calibration: defect before, over nontrivial permutations | at least 2.237 |
+| Calibration: defect after | 0 exactly |
+| Raw-odd structure-perfect numbers after calibration | 0 |
+| Permutations fixing the prime 2 (300 drawn, odd primes permuted) | no odd structure-perfect number |
+| Exhaustive search n ≤ 30000 for six permutations | structure-odd count 0 in every case; raw-odd ones occur when φ⁻¹(2) ≠ 2 |
+
+**Example.** For a permutation with φ⁻¹(2) = 29 and φ⁻¹(3) = 41, the perfect number 6 maps to 29 · 41 = 1189. It is odd in the raw labels, and it is perfect in the permuted structure, where it is divisible by 1 ⊕ 1 = 29 and so is "even". The images of 28, 496, 8128 are 49619, 21925711, 60077155421.
+
+## 3. Interpretation
+
+1. **The trigger works as a labelling artifact.** Whenever the permutation moves the prime 2, the images of the even perfect numbers are odd integers. They are perfect in the permuted structure.
+2. **No genuine odd perfect number appears.** In the permuted structure the images are even, because the structure's "2" is φ⁻¹(2) and each image is divisible by it. The permuted structure is isomorphic to the usual one, and an isomorphism carries parity and perfectness along together.
+3. **The calibration removes the artifact.** Once the archimedean calibration restores φ = id, the raw and structure labels agree and no odd structure-perfect number remains in the tested range.
+4. **A permutation that fixes 2 does nothing.** It changes which odd primes appear, but the images of the even perfect numbers keep the factor 2, so they stay even.
+
+## 4. What the experiment does not show
+
+- It does not show that odd perfect numbers do not exist. The permuted structures are isomorphic to the usual one, so they cannot detect an odd perfect number that is absent or present there.
+- It does not show that every calibration-changing operation is a permutation. Weights that are not integers were treated separately (Theorem H) and leave no integers to be perfect.
+- It tests four even perfect numbers and structures up to n ≤ 30000, not the open problem, for which the published lower bound is above 10^2200.
+
+## 5. A convention error caught during the run
+
+The first version of the code tested structure-evenness by divisibility by φ(2) instead of φ⁻¹(2). The two agree for a transposition such as the swap 2 ↔ 3, which is why the earlier report was unaffected, and differ for longer cycles. With that version, 5484 spurious structure-odd numbers were reported. Correcting the convention gives zero, as the isomorphism argument predicts.
