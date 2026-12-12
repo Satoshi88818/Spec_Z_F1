@@ -1,0 +1,41 @@
+cd /home/squire/arithmetic_qubit_package && python3 - <<'EOF'
+import sys,math,time; sys.path.insert(0,'.')
+import numpy as np
+from scipy.optimize import nnls
+from aq import experiment_codec as c
+from aq.explicit import zeros, vonMangoldt
+zl=[float(z) for z in zeros(200)]
+
+def true_w(X):
+    return np.array([float(vonMangoldt(n))/math.sqrt(n) for n in range(2,X+1)])
+
+def lattice_decode(zs, M, X, carrier=True):
+    a,s_u=c.window_for(M, zl)
+    u0=np.arange(0.3, math.log(X)+0.2, s_u/3)
+    D=c.decode(zs[:M],a,u0,carrier=carrier)
+    ns=np.arange(2,X+1)
+    A=np.exp(-(np.log(ns)[None,:]-u0[:,None])**2/(2*s_u**2))
+    w,res=nnls(A,D,maxiter=20000)
+    return w,s_u
+
+def Xlat(w,X):
+    t=true_w(X)
+    best=1
+    for n in range(2,X+1):
+        i=n-2
+        isp=t[i]>0
+        okc=(w[i]>0.05)==isp and (not isp or abs(w[i]/t[i]-1)<0.05)
+        if okc: best=n
+        else: break
+    return best
+
+for M in [10,20,40,80,150,200]:
+    t0=time.time()
+    X=120
+    w,s_u=lattice_decode(zl,M,X)
+    print(M, 'sigma_u=%.3f'%s_u, 'X_lat=',Xlat(w,X), '%.1fs'%(time.time()-t0))
+EOF
+
+Response:
+
+{"returncode":0,"stdout":"10 sigma_u=0.142 X_lat= 8 0.1s\n20 sigma_u=0.092 X_lat= 22 0.0s\n40 sigma_u=0.058 X_lat= 39 0.1s\n80 sigma_u=0.035 X_lat= 60 0.1s\n150 sigma_u=0.022 X_lat= 80 0.3s\n200 sigma_u=0.018 X_lat= 100 0.5s\n","stderr":""}

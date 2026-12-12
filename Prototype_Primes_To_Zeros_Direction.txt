@@ -1,0 +1,53 @@
+cd /home/squire/arithmetic_qubit_package && python3 - <<'EOF'
+import sys,math,time; sys.path.insert(0,'.')
+import numpy as np
+from aq import experiment_codec as c
+from aq.explicit import zeros
+from sympy import primerange
+zl=c.zero_list(30)
+
+def prime_power_weights(Nmax):
+    N=int(Nmax)
+    sieve=np.ones(N+1,bool); sieve[:2]=False
+    for i in range(2,int(N**0.5)+1):
+        if sieve[i]: sieve[i*i::i]=False
+    pr=np.nonzero(sieve)[0]
+    ns=[];ws=[]
+    for p in pr:
+        k=1; v=int(p)
+        while v<=N:
+            ns.append(v); ws.append(math.log(p)/math.sqrt(v)); k+=1; v*=int(p)
+    return np.array(ns,float),np.array(ws)
+
+def primes_to_zeros(X, a=0.0005, step=0.01, gmax=60):
+    U=math.log(X)-0.4
+    s_u=math.sqrt(2*a); G0=1/(2*math.sqrt(math.pi*a))
+    u0=np.arange(0.0,U,step)
+    ns,ws=prime_power_weights(X*1.0)
+    logn=np.log(ns)
+    S=np.zeros_like(u0)
+    for i in range(0,len(u0),100):
+        uu=u0[i:i+100]
+        S[i:i+100]=G0*np.sum(ws[None,:]*np.exp(-(logn[None,:]-uu[:,None])**2/(2*s_u**2)),axis=1)
+    pole,arch=c.carrier_terms(a,u0)
+    Zs=pole+arch-S
+    hann=np.sin(np.pi*u0/U)**2
+    gam=np.arange(5,gmax,0.01)
+    C=np.array([np.sum(Zs*hann*np.cos(g*u0))*step for g in gam])
+    idx=[i for i in range(1,len(gam)-1) if C[i]>C[i-1] and C[i]>=C[i+1] and C[i]>0.3*np.max(C)]
+    pk=[]
+    for i in idx:
+        y0,y1,y2=C[i-1],C[i],C[i+1]; d=y0-2*y1+y2
+        pk.append(gam[i]+0.5*step*(y0-y2)/d if d!=0 else gam[i])
+    return pk
+tr=[14.134725,21.022040,25.010858,30.424876,32.935062,37.586178,40.918719,43.327073]
+for X in [1e2,1e3,1e4,1e5]:
+    t=time.time(); pk=primes_to_zeros(X)
+    near=[min(pk,key=lambda g:abs(g-z)) if pk else None for z in tr]
+    print(int(X), [round(v,3) for v in pk][:10], '%.1fs'%(time.time()-t))
+    print('   errors', [round(abs(n-z),3) for n,z in zip(near,tr)])
+EOF
+
+Response:
+
+{"returncode":0,"stdout":"100 [np.float64(14.134), np.float64(21.021), np.float64(25.012), np.float64(30.425), np.float64(32.94), np.float64(37.582), np.float64(40.901), np.float64(43.349)] 0.2s\n   errors [np.float64(0.001), np.float64(0.001), np.float64(0.001), np.float64(0.0), np.float64(0.005), np.float64(0.005), np.float64(0.018), np.float64(0.022)]\n1000 [np.float64(14.135), np.float64(21.023), np.float64(25.01), np.float64(30.422), np.float64(32.94), np.float64(37.584), np.float64(40.915), np.float64(43.334), np.float64(48.019), np.float64(49.757)] 0.3s\n   errors [np.float64(0.0), np.float64(0.001), np.float64(0.001), np.float64(0.003), np.float64(0.004), np.float64(0.002), np.float64(0.003), np.float64(0.007)]\n10000 [np.float64(14.135), np.float64(21.022), np.float64(25.011), np.float64(30.424), np.float64(32.937), np.float64(37.586), np.float64(40.918), np.float64(43.328), np.float64(48.001), np.float64(49.779)] 0.4s\n   errors [np.float64(0.0), np.float64(0.0), np.float64(0.0), np.float64(0.001), np.float64(0.001), np.float64(0.0), np.float64(0.001), np.float64(0.001)]\n100000 [np.float64(14.135), np.float64(21.022), np.float64(25.011), np.float64(30.424), np.float64(32.936), np.float64(37.586), np.float64(40.918), np.float64(43.327), np.float64(48.006), np.float64(49.773)] 0.6s\n   errors [np.float64(0.0), np.float64(0.0), np.float64(0.0), np.float64(0.0), np.float64(0.001), np.float64(0.0), np.float64(0.0), np.float64(0.0)]\n","stderr":""}

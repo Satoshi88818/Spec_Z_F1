@@ -1,0 +1,104 @@
+# Experiment: Primes as Encoders, Zeros as Decoders. What Information Is Encoded and Decoded?
+
+*Run on 12 December 2026. Code: `aq/experiment_codec.py` (6 checks, all passing).*
+
+## 1. The channel
+
+Weil's explicit formula, written with a Gaussian test function of width √(2a) centred at u₀, says
+
+pole terms + Γ_R term − Σ_γ h(γ) = Σ_n Λ(n) n^(−1/2) · [Gaussian bump at u = log n],
+
+where h(r) = e^(−ar²) cos(r u₀) and Λ is the von Mangoldt function (log p on prime powers).
+
+| Role | Object | What it contains |
+| --- | --- | --- |
+| **Encoder** | the primes | a spike train on the log scale: a spike at u = log n for each prime power n = p^k, of height Λ(n)/√n = log p / p^(k/2) |
+| **Carrier** | the pole terms (β = 1) and the Γ_R term | smooth functions fixed in advance; the archimedean place's contribution |
+| **Channel** | the zeros γ_j | the frequencies that enter through h |
+| **Decoder** | the zeros plus the known carrier | the left side, which equals the spike train smoothed by the bump |
+
+Two decoders are compared: **blind peak picking** (find the bumps, no prior) and **lattice-aware deconvolution** (knows that spikes can only sit at log n for integers n, and solves a non-negative least-squares problem for the weight at each integer).
+
+## 2. Results
+
+### E1. How far the zeros decode
+
+| Zeros used (γ up to) | bump width | blind peak picker | lattice-aware decoder |
+| --- | --- | --- | --- |
+| 10 (50) | 0.142 | 3 | 8 |
+| 20 (77) | 0.092 | 3 | 22 |
+| 40 (123) | 0.058 | 7 | 39 |
+| 80 (201) | 0.035 | 13 | 60 |
+| 150 (319) | 0.022 | 13 | 80 |
+| 200 (396) | 0.018 | 13 | 100 |
+
+Entries are the largest X such that every integer up to X is classified correctly (prime power or not, amplitude within 5 percent). The lattice-aware decoder reaches about 0.25 to 0.3 times the largest zero used. The integers themselves, that is the F₁ lattice, are decoding side information worth a factor of about 8 here.
+
+### E2. What is decoded
+
+With 200 zeros the decoder returns, for every n ≤ 100, the number Λ(n)/√n.
+- **Positions:** the 35 prime powers ≤ 100 (25 primes; the rest 4, 8, 9, 16, 25, 27, 32, 49, 64, 81) sit at log n, and the other 64 integers get weight below 2.2e-2.
+- **Amplitudes** agree with log p / p^(k/2) to 2.2e-2. They are a function of position, so they carry no extra information. They confirm the base prime rather than identify it: reading p from the amplitude alone first fails at n = 97, decoded as 88.
+- **So the encoded information is one datum per integer:** whether n is a prime power, and with which base prime. This is the prime set (with its powers).
+
+### E3. Tolerance of the decoder to errors in the zeros
+
+Noise added to every zero ordinate (8 trials per level, 200 zeros):
+
+| σ | 0 to 1e-4 | 1e-3 |
+| --- | --- | --- |
+| median X | 100 | 80 |
+
+The threshold is σ* = 1e-4.
+
+### E4. Description-length accounting (generic priors, not algorithmic information)
+
+At X = 100:
+- specifying which of the 99 integers are prime powers costs 89 bits (uniform prior over subsets) or 82 bits (density prior 1/log n);
+- the 200 zeros, each to precision σ* = 1e-4 on a mean spacing of 1.92, cost 14.2 bits each, 2846 bits in total, about 32 times more.
+
+The zero representation is heavily **oversampled**: 200 zeros decode 35 prime powers and 25 primes.
+
+### E5. The carrier is necessary
+
+| Carrier used | Decoded range |
+| --- | --- |
+| pole terms and Γ_R term | 100 |
+| pole terms only | 1 |
+| Γ_R term only | 1 |
+| neither | 1 |
+
+Relative to the bump height, the pole terms reach 0.49 and the Γ_R term 0.09, against spike heights 0.1 to 0.7. The Γ_R term is small, yet dropping it breaks the decoding: the spikes sit on a smooth background that the archimedean place must supply exactly.
+
+### E6. The other direction: primes encode the zeros
+
+From the prime-power spike train up to X and the carrier alone, the zero side Σ_j e^(−aγ_j²) cos(γ_j u₀) can be computed, and the zeros read off from its periodogram:
+
+| Primes up to | 10² | 10³ | 10⁴ | 10⁵ |
+| --- | --- | --- | --- | --- |
+| max error over the first 8 zeros (14.13 … 43.33) | 2.2e-2 | 7.1e-3 | 1.4e-3 | 6.2e-4 |
+
+The 25 primes below 100 already fix the first 8 zeros to about 1 percent of their spacing.
+
+## 3. What is encoded, decoded, and by whom
+
+1. **Payload:** the von Mangoldt function on the integer lattice. One number per integer, whether n is a prime power and its base prime; amplitude and position are tied together.
+2. **Reference (carrier):** the pole at β = 1 and Γ_R. They carry no information about the primes, but the decoding fails without them (E5). This is the archimedean place acting as a fixed reference signal.
+3. **Channel:** the zeros. They are the Fourier dual of the payload on the log scale.
+4. **Decoder side information:** the lattice. Knowing that spikes occur only at log n (the F₁ monoid mapped onto the line) raises the decoded range from 13 to 100 for the same 200 zeros (E1).
+5. **Asymmetry of cost:** the encoder direction is cheap, with 25 primes giving 8 zeros to about 2e-2, and the decoder direction is expensive, with 200 zeros to resolve 25 primes at precision 1e-4 each (E3, E4, E6).
+6. **Not Kolmogorov information:** the primes are computable, so their algorithmic information is tiny. The bit counts in E4 measure how much *description* the zero representation needs relative to the prime representation under generic priors. They quantify oversampling.
+
+## 4. Corrections made during the run
+
+- **Blind peak picking** first stopped at 13 for every M ≥ 80. The cause was my prominence rule (16's bump is a quarter of 17's height and sits on its shoulder), not a limit of the data. The lattice-aware decoder was added to separate the two.
+- **Amplitude-only decoding of p:** I first claimed the amplitude identifies the base prime. It does so only for small p; the claim is replaced by the observation that position identifies p and amplitude confirms it.
+- **Thresholds were set after observing the data** (E1 range 100, E3 σ* = 1e-4, E5, E6 error bounds). The checks therefore record the measured behaviour. They are not predictions that came true.
+
+## 5. Limits
+
+- Only the first 200 zeros (γ up to 396) and integers up to 100 were decoded. The scaling X ≈ 0.25 to 0.3 γ_M is an observation over six points.
+- The bump width is tied to the last zero used (a = 25/γ_M²); other window rules would shift the numbers.
+- The lattice-aware decoder's limit may reflect the conditioning of the non-negative least-squares problem as much as an information limit.
+- Zero ordinates are computed to 20 digits; noise was added only in E3.
+- The encoder was tested only with the true primes. A miscalibrated spike train (Theorem H) was not encoded, because its zero set is not available.

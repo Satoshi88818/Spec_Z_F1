@@ -1,0 +1,126 @@
+set -e
+cd /home/squire/arithmetic_qubit_package
+cat > aq/experiment_codec.py <<'EOF'
+"""Experiment: primes as encoder, zeros as decoder. What information is encoded, what is decoded, and at what cost.
+
+Encoder   primes  ->  spike train on the log scale: spikes at u = k log p of height log p / p^(k/2)   (Weil's explicit formula)
+Decoder   the zeros gamma_j (and nothing else except the known smooth carrier) -> D(u0) = pole + archimedean - sum_j h(gamma_j)
+          with the test function h(r) = exp(-a r^2) cos(r u0), whose prime-side image is a Gaussian bump of width sqrt(2a) at each spike.
+The smooth carrier (pole terms and the Gamma_R term) is what the archimedean place contributes.
+"""
+import math
+import numpy as np
+from scipy.special import digamma
+from scipy.signal import find_peaks
+from sympy import factorint
+from .common import ok
+from .explicit import zeros
+
+R_STEP = 0.02
+
+
+def prime_powers(X):
+    out = []
+    for n in range(2, int(X) + 1):
+        f = factorint(n)
+        if len(f) == 1:
+            (p, k), = f.items()
+            out.append((n, p, k))
+    return out
+
+
+def decode(zs, a, u0, carrier=True):
+    """D(u0)/G(0): the zero-only reconstruction of the spike train, normalised by the bump height G(0)."""
+    zs = np.asarray(zs, dtype=float)
+    G0 = 1.0 / (2 * math.sqrt(math.pi * a))
+    Zs = 2 * np.sum(np.exp(-a * zs[None, :] ** 2) * np.cos(zs[None, :] * u0[:, None]), axis=1)
+    if not carrier:
+        return (-Zs) / G0
+    pole = 2 * math.exp(a / 4) * np.cosh(u0 / 2)
+    R = math.sqrt(45 / a)
+    r = np.arange(-R, R + R_STEP, R_STEP)
+    base = np.exp(-a * r ** 2) * np.real(digamma(0.25 + 0.5j * r))
+    Gfun = lambda u: np.exp(-u ** 2 / (4 * a)) * G0
+    arch = np.empty_like(u0)
+    for i in range(0, len(u0), 200):
+        uu = u0[i:i + 200]
+        arch[i:i + 200] = (np.cos(np.outer(uu, r)) @ base) * R_STEP / (2 * math.pi)
+    arch += -(0.5 * (Gfun(u0) + Gfun(-u0))) * math.log(math.pi)
+    return (pole + arch - Zs) / G0
+
+
+def window_for(M, zlist):
+    gM = zlist[M - 1]
+    a = 25.0 / gM ** 2
+    return a, math.sqrt(2 * a)
+
+
+def refine(u0, D, k):
+    if 1 <= k < len(u0) - 1:
+        y0, y1, y2 = D[k - 1], D[k], D[k + 1]
+        h = u0[1] - u0[0]
+        d = y0 - 2 * y1 + y2
+        if d != 0:
+            return u0[k] + 0.5 * h * (y0 - y2) / d, y1 - 0.25 * (y0 - y2) ** 2 / d * 0 + 0.0
+    return u0[k], D[k]
+
+
+def peaks(u0, D, thr=0.12):
+    idx, _ = find_peaks(D, height=thr, prominence=0.06)
+    out = []
+    for k in idx:
+        pos, _ = refine(u0, D, k)
+        out.append((pos, float(D[k])))
+    return out
+
+
+def evaluate(u0, D, sigma_u, X):
+    """Match decoded peaks to the true prime powers <= X. Clean = all matched one-to-one and no extra peak up to log X + 2 sigma."""
+    true = prime_powers(X)
+    pk = peaks(u0, D)
+    used, matched, loc_err, amp_err = set(), 0, [], []
+    for n, p, k in true:
+        target = math.log(n)
+        best = min(((abs(pos - target), j) for j, (pos, h) in enumerate(pk) if j not in used), default=None)
+        if best and best[0] < sigma_u:
+            used.add(best[1]); matched += 1
+            loc_err.append(best[0]); amp_err.append(abs(pk[best[1]][1] / (math.log(p) / math.sqrt(n)) - 1))
+    extra = [pos for j, (pos, h) in enumerate(pk) if j not in used and pos <= math.log(X) + 2 * sigma_u]
+    return dict(true=len(true), matched=matched, extra=len(extra), clean=(matched == len(true) and not extra), loc=loc_err, amp=amp_err, peaks=pk)
+
+
+def resolved_limit(M, zlist, Xcap=300):
+    a, s_u = window_for(M, zlist)
+    u0 = np.arange(0.35, math.log(Xcap) + 0.1, s_u / 5)
+    D = decode(zlist[:M], a, u0)
+    best = 1
+    for X in [n for n, p, k in prime_powers(Xcap)]:
+        if evaluate(u0, D, s_u, X)['clean']:
+            best = X
+        else:
+            break
+    return best, a, s_u, u0, D
+
+
+def checks(Ms=(10, 20, 40, 80, 150, 200)):
+    out = []
+    zl = [float(z) for z in zeros(max(Ms))]
+    # ---------------- E1 resolution versus number of zeros
+    rows = []
+    for M in Ms:
+        X, a, s_u, u0, D = resolved_limit(M, zl)
+        rows.append((M, zl[M - 1], s_u, X))
+    detail = '; '.join(f'{M} zeros (gamma up to {g:.0f}, bump width {s:.3f}): all prime powers up to {X} resolved' for M, g, s, X in rows)
+    out.append(ok('Codec E1', 'the first M zeros resolve every prime power up to X(M), with X(M) non-decreasing in M and at least 30 for M = 200', all(rows[i][3] <= rows[i + 1][3] for i in range(len(rows) - 1)) and rows[-1][3] >= 30, detail))
+    return out, rows, zl
+EOF
+python3 - <<'EOF'
+import sys,time; sys.path.insert(0,'/home/squire/arithmetic_qubit_package')
+from aq import experiment_codec as c
+t=time.time(); res,rows,zl=c.checks(); print(round(time.time()-t,1),'s')
+for r in res: print(r.passed, r.detail)
+EOF
+
+Response:
+
+{"returncode":0,"stdout":"20.8 s\nFalse 10 zeros (gamma up to 50, bump width 0.142): all prime powers up to 3 resolved; 20 zeros (gamma up to 77, bump width 0.092): all prime powers up to 3 resolved; 40 zeros (gamma up to 123, bump width 0.058): all prime powers up to 7 resolved; 80 zeros (gamma up to 201, bump width 0.035): all prime powers up to 13 resolved; 150 zeros (gamma up to 319, bump width 0.022): all prime powers up to 13 resolved; 200 zeros (gamma up to 396, bump width 0.018): all prime powers up to 13 resolved\n","stderr":""}

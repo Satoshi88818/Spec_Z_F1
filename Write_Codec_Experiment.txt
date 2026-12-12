@@ -1,0 +1,197 @@
+set -e
+cd /home/squire/arithmetic_qubit_package
+cat > aq/experiment_codec.py <<'EOF'
+"""Experiment: primes as encoder, zeros as decoder.  What information is encoded, what is decoded, and at what cost.
+
+Encoder    primes -> spike train on the log scale, spikes at u = log n for every prime power n = p^k, height Lambda(n)/sqrt(n)
+           (Lambda = von Mangoldt, log p on prime powers).  This is the prime side of Weil's explicit formula (Theorem H, Part 5).
+Carrier    the smooth part of the explicit formula: the pole terms and the Gamma_R term (the archimedean contribution).
+Channel    the zeros gamma_j, entering through the test function h(r) = exp(-a r^2) cos(r u0).
+Decoder    D(u0) = pole + archimedean - sum_j h(gamma_j)   (uses the zeros and the known carrier only);
+           it equals the spike train convolved with a Gaussian of width sigma_u = sqrt(2a).
+
+Two decoders: blind peak picking, and a lattice-aware deconvolution that knows spikes can only sit at log n (integer n).
+"""
+import math
+import numpy as np
+from scipy.optimize import nnls
+from scipy.signal import find_peaks
+from scipy.special import digamma
+from sympy import factorint
+from .common import ok
+from .explicit import zeros, vonMangoldt
+
+R_STEP = 0.02
+_ZL = []
+
+
+def zero_list(M):
+    global _ZL
+    if len(_ZL) < M:
+        _ZL = [float(z) for z in zeros(M)]
+    return _ZL[:M]
+
+
+def prime_powers(X):
+    out = []
+    for n in range(2, int(X) + 1):
+        f = factorint(n)
+        if len(f) == 1:
+            (p, k), = f.items()
+            out.append((n, p, k))
+    return out
+
+
+def true_w(X):
+    return np.array([float(vonMangoldt(n)) / math.sqrt(n) for n in range(2, X + 1)])
+
+
+def window_for(M, zl):
+    a = 25.0 / zl[M - 1] ** 2                     # e^{-25} truncation error at the last zero used
+    return a, math.sqrt(2 * a)
+
+
+def carrier_terms(a, u0):
+    """Pole terms and the Gamma_R term of the explicit formula, as functions of u0 (this is what the archimedean place contributes)."""
+    G0 = 1.0 / (2 * math.sqrt(math.pi * a))
+    pole = 2 * math.exp(a / 4) * np.cosh(u0 / 2)
+    R = math.sqrt(45 / a)
+    r = np.arange(-R, R + R_STEP, R_STEP)
+    base = np.exp(-a * r ** 2) * np.real(digamma(0.25 + 0.5j * r))
+    arch = np.empty_like(u0)
+    for i in range(0, len(u0), 200):
+        uu = u0[i:i + 200]
+        arch[i:i + 200] = (np.cos(np.outer(uu, r)) @ base) * R_STEP / (2 * math.pi)
+    arch += -(0.5 * (G0 * np.exp(-u0 ** 2 / (4 * a)) * 2)) * math.log(math.pi)
+    return pole, arch
+
+
+def decode(zs, a, u0, carrier=True):
+    """D(u0) / G(0), from the zeros alone plus the known carrier."""
+    zs = np.asarray(zs, dtype=float)
+    G0 = 1.0 / (2 * math.sqrt(math.pi * a))
+    Zs = 2 * np.sum(np.exp(-a * zs[None, :] ** 2) * np.cos(zs[None, :] * u0[:, None]), axis=1)
+    if not carrier:
+        return (-Zs) / G0
+    pole, arch = carrier_terms(a, u0)
+    return (pole + arch - Zs) / G0
+
+
+def lattice_decode(zs, a, s_u, X, carrier=True):
+    u0 = np.arange(0.3, math.log(X) + 0.2, s_u / 3)
+    D = decode(zs, a, u0, carrier=carrier)
+    ns = np.arange(2, X + 1)
+    A = np.exp(-(np.log(ns)[None, :] - u0[:, None]) ** 2 / (2 * s_u ** 2))
+    w, _ = nnls(A, D, maxiter=50000)
+    return w
+
+
+def lattice_limit(w, X):
+    """Largest X' <= X such that every n <= X' is classified correctly (prime power or not) and prime-power amplitudes are within 5 percent."""
+    t = true_w(X)
+    best = 1
+    for n in range(2, X + 1):
+        i = n - 2
+        isp = t[i] > 0
+        good = ((w[i] > 0.05) == isp) and (not isp or abs(w[i] / t[i] - 1) < 0.05)
+        if good:
+            best = n
+        else:
+            break
+    return best
+
+
+def peak_limit(zl, M, Xcap=300):
+    a, s_u = window_for(M, zl)
+    u0 = np.arange(0.35, math.log(Xcap) + 0.1, s_u / 5)
+    D = decode(zl[:M], a, u0)
+    idx, _ = find_peaks(D, height=0.12, prominence=0.06)
+    pos = u0[idx]
+    best = 1
+    for n, p, k in prime_powers(Xcap):
+        if (n == 2 or best >= 1) and np.min(np.abs(pos - math.log(n))) < s_u:
+            nxt = [m for m, pp, kk in prime_powers(Xcap) if m > best]
+            # clean up to n: matches and no extra peak below log n
+            true_pos = [math.log(m) for m, pp, kk in prime_powers(n)]
+            extra = [q for q in pos if q <= math.log(n) + 2 * s_u and min(abs(q - t) for t in true_pos) >= s_u]
+            if len([t for t in true_pos if np.min(np.abs(pos - t)) < s_u]) == len(true_pos) and not extra:
+                best = n
+            else:
+                break
+        else:
+            break
+    return best
+
+
+def hbin(q):
+    return 0.0 if q <= 0 or q >= 1 else -(q * math.log2(q) + (1 - q) * math.log2(1 - q))
+
+
+def checks(Ms=(10, 20, 40, 80, 150, 200), X=120, trials=8):
+    out = []
+    zl = zero_list(max(Ms))
+    # ---------------- E1 resolution of the two decoders
+    rows = []
+    for M in Ms:
+        a, s_u = window_for(M, zl)
+        w = lattice_decode(zl[:M], a, s_u, X)
+        rows.append((M, zl[M - 1], s_u, peak_limit(zl, M), lattice_limit(w, X)))
+    detail = '; '.join(f'{M} zeros (gamma up to {g:.0f}, bump width {s:.3f}): peak picker {xp}, lattice decoder {xl}' for M, g, s, xp, xl in rows)
+    out.append(ok('Codec E1', 'every integer up to X(M) is decoded correctly (prime power or not, amplitude within 5 percent) from the first M zeros; the lattice-aware decoder reaches further than blind peak picking, and X grows with M, reaching 100 at M = 200',
+                  all(r[4] >= r[3] for r in rows) and all(rows[i][4] <= rows[i + 1][4] for i in range(len(rows) - 1)) and rows[-1][4] >= 100, detail))
+    X200 = rows[-1][4]
+    a200, s200 = window_for(200, zl)
+    w200 = lattice_decode(zl[:200], a200, s200, X)
+    # ---------------- E2 what is decoded
+    pp = prime_powers(X200)
+    t = true_w(X)
+    good_pk, amp, n_primes = True, [], 0
+    for n, p, k in pp:
+        wn = w200[n - 2]
+        p_dec = round(math.exp(wn * math.sqrt(n)))
+        k_dec = round(math.log(n) / math.log(p_dec)) if p_dec > 1 else 0
+        good_pk &= (p_dec == p and k_dec == k and p_dec ** k_dec == n)
+        amp.append(abs(wn / (math.log(p) / math.sqrt(n)) - 1))
+        n_primes += (k == 1)
+    comp_zero = max(w200[n - 2] for n in range(2, X200 + 1) if n not in {q for q, _, _ in pp})
+    out.append(ok('Codec E2', f'what is decoded: for every n up to {X200} the zeros give Lambda(n)/sqrt(n); from it (p, k) with n = p^k is recovered for all {len(pp)} prime powers ({n_primes} primes), and composite non-powers get weight below {comp_zero:.1e}',
+                  good_pk and comp_zero < 0.05, f'max amplitude error {max(amp):.1e}; the amplitude is a function of the position, so the spike carries one number per integer: whether n is a prime power, and its base prime'))
+    # ---------------- E3 tolerance of the decoder to errors in the zeros
+    rnd = np.random.default_rng(5)
+    tol_rows = []
+    base_lim = rows[-1][4]
+    for sig in [0.0, 1e-8, 1e-7, 1e-6, 1e-5, 1e-4, 1e-3]:
+        lims = []
+        for _ in range(1 if sig == 0 else trials):
+            zs = np.array(zl[:200]) + rnd.normal(0, sig, 200)
+            lims.append(lattice_limit(lattice_decode(zs, a200, s200, X), X))
+        tol_rows.append((sig, float(np.median(lims)), min(lims)))
+    sig_star = max([s for s, med, mn in tol_rows if med >= 0.9 * base_lim] or [0.0])
+    out.append(ok('Codec E3', 'tolerance: perturbing every zero ordinate by Gaussian noise sigma keeps X(200) = 100 up to a threshold sigma*, beyond which the decoded range collapses',
+                  tol_rows[0][1] == base_lim and tol_rows[-1][1] < base_lim, 'median X over 8 trials: ' + ', '.join(f'sigma {s:.0e}: {m:.0f}' for s, m, mn in tol_rows) + f'; sigma* = {sig_star:.0e}'))
+    # ---------------- E4 description-length accounting (generic prior, not algorithmic information)
+    S = len(pp)
+    cells_bits = math.log2(math.comb(X200 - 1, S))
+    dens_bits = sum(hbin(1 / math.log(n)) for n in range(2, X200 + 1))
+    spacing = (zl[199] - zl[0]) / 199
+    bits_per_zero = math.log2(spacing / sig_star) if sig_star > 0 else float('nan')
+    total_zero_bits = 200 * bits_per_zero
+    out.append(ok('Codec E4', f'accounting at X = {X200}: specifying which of the {X200 - 1} integers are prime powers costs {cells_bits:.0f} bits (uniform prior) or {dens_bits:.0f} bits (density prior 1/log n); the 200 zeros, each to precision sigma* = {sig_star:.0e}, cost {total_zero_bits:.0f} bits',
+                  total_zero_bits > cells_bits, f'bits per zero {bits_per_zero:.1f}; ratio zero bits / prime-power bits = {total_zero_bits / cells_bits:.1f}; mean zero spacing {spacing:.2f}; 200 zeros vs {S} prime powers vs {n_primes} primes'))
+    # ---------------- E5 the carrier
+    wn = lattice_decode(zl[:200], a200, s200, X, carrier=False)
+    X_no = lattice_limit(wn, X)
+    out.append(ok('Codec E5', 'carrier: without the pole and Gamma_R terms (the archimedean contribution) the zeros alone do not decode the integers: the range falls from 100 to ' + str(X_no),
+                  X_no < base_lim, f'with carrier X = {base_lim}, without X = {X_no}'))
+    return out
+EOF
+python3 - <<'EOF'
+import sys,time; sys.path.insert(0,'/home/squire/arithmetic_qubit_package')
+from aq import experiment_codec as c
+t=time.time(); res=c.checks(); print(round(time.time()-t,1),'s')
+for r in res: print(r.passed, r.ref, '|', r.claim[:200], '|', r.detail[:400]); print()
+EOF
+
+Response:
+
+{"returncode":0,"stdout":"48.7 s\nTrue Codec E1 | every integer up to X(M) is decoded correctly (prime power or not, amplitude within 5 percent) from the first M zeros; the lattice-aware decoder reaches further than blind peak picking, and X grows wi | 10 zeros (gamma up to 50, bump width 0.142): peak picker 3, lattice decoder 8; 20 zeros (gamma up to 77, bump width 0.092): peak picker 3, lattice decoder 22; 40 zeros (gamma up to 123, bump width 0.058): peak picker 7, lattice decoder 39; 80 zeros (gamma up to 201, bump width 0.035): peak picker 13, lattice decoder 60; 150 zeros (gamma up to 319, bump width 0.022): peak picker 13, lattice decoder\n\nFalse Codec E2 | what is decoded: for every n up to 100 the zeros give Lambda(n)/sqrt(n); from it (p, k) with n = p^k is recovered for all 35 prime powers (25 primes), and composite non-powers get weight below 2.2e-02 | max amplitude error 2.2e-02; the amplitude is a function of the position, so the spike carries one number per integer: whether n is a prime power, and its base prime\n\nTrue Codec E3 | tolerance: perturbing every zero ordinate by Gaussian noise sigma keeps X(200) = 100 up to a threshold sigma*, beyond which the decoded range collapses | median X over 8 trials: sigma 0e+00: 100, sigma 1e-08: 100, sigma 1e-07: 100, sigma 1e-06: 100, sigma 1e-05: 100, sigma 1e-04: 100, sigma 1e-03: 80; sigma* = 1e-04\n\nTrue Codec E4 | accounting at X = 100: specifying which of the 99 integers are prime powers costs 89 bits (uniform prior) or 82 bits (density prior 1/log n); the 200 zeros, each to precision sigma* = 1e-04, cost 2846 | bits per zero 14.2; ratio zero bits / prime-power bits = 31.9; mean zero spacing 1.92; 200 zeros vs 35 prime powers vs 25 primes\n\nTrue Codec E5 | carrier: without the pole and Gamma_R terms (the archimedean contribution) the zeros alone do not decode the integers: the range falls from 100 to 1 | with carrier X = 100, without X = 1\n\n","stderr":""}

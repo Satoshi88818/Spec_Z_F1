@@ -1,0 +1,22 @@
+cd /home/squire/arithmetic_qubit_package && python3 - <<'EOF'
+import sys,math; sys.path.insert(0,'.')
+import numpy as np
+from aq import experiment_codec as c
+from aq.explicit import zeros
+from scipy.signal import find_peaks
+zl=[float(z) for z in zeros(200)]
+a,s=c.window_for(200,zl)
+u0=np.arange(0.35, math.log(300)+0.1, s/5)
+D=c.decode(zl[:200],a,u0)
+i16=np.argmin(abs(u0-math.log(16)))
+print('sigma',s,'step',u0[1]-u0[0])
+print([ (round(math.exp(u0[i]),3), round(D[i],3)) for i in range(i16-14,i16+22,2)])
+idx,pr=find_peaks(D,height=0.12,prominence=0.06)
+print([ (round(math.exp(u0[k]),2), round(D[k],3), round(p,3)) for k,p in zip(idx,pr['prominences']) if 14<math.exp(u0[k])<20])
+idx2,pr2=find_peaks(D,height=0.05)
+print([ (round(math.exp(u0[k]),2), round(D[k],3)) for k in idx2 if 14<math.exp(u0[k])<20])
+EOF
+
+Response:
+
+{"returncode":0,"stdout":"sigma 0.017839030057855892 step 0.003567806011571195\n[(15.22, np.float64(0.003)), (15.329, np.float64(0.01)), (15.438, np.float64(0.023)), (15.549, np.float64(0.048)), (15.66, np.float64(0.084)), (15.773, np.float64(0.126)), (15.885, np.float64(0.16)), (15.999, np.float64(0.175)), (16.114, np.float64(0.168)), (16.229, np.float64(0.149)), (16.345, np.float64(0.146)), (16.462, np.float64(0.184)), (16.58, np.float64(0.281)), (16.699, np.float64(0.426)), (16.819, np.float64(0.577)), (16.939, np.float64(0.674)), (17.06, np.float64(0.674)), (17.183, np.float64(0.574))]\n[(17.0, np.float64(0.688), np.float64(0.688)), (18.99, np.float64(0.675), np.float64(0.664))]\n[(16.0, np.float64(0.175)), (17.0, np.float64(0.688)), (18.99, np.float64(0.675))]\n","stderr":""}
