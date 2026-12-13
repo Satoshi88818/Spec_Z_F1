@@ -1,0 +1,32 @@
+cd /home/squire/spacetime && cat > proto.py <<'EOF'
+import numpy as np, math, time
+exec(open('solver_check.py').read().split("N, l, J = 8, 3, 1.0")[0])
+def s_ent(n):
+    n=np.clip(n,1e-300,1-1e-16); return -n*np.log(n)-(1-n)*np.log(1-n)
+def qp_curve(J,h,ell,ts,Nk=20000):
+    k=np.linspace(-math.pi,math.pi,Nk,endpoint=False)+math.pi/Nk
+    th=np.arctan2(J*np.sin(k),h-J*np.cos(k))
+    n=np.sin(th/2)**2
+    eps=2*np.sqrt(J*J+h*h-2*J*h*np.cos(k))
+    v=2*J*h*np.sin(k)/np.sqrt(J*J+h*h-2*J*h*np.cos(k))
+    s=s_ent(n)
+    out=[np.sum(s*np.minimum(2*np.abs(v)*t,ell))/Nk for t in ts]   # = int dk/2pi (k over 2pi) -> sum/Nk
+    return np.array(out), np.sum(s)/Nk, np.max(np.abs(v))
+N=240; ell=40; J=1.0
+for h in [0.5,1.0,2.0]:
+    A=build_A(N,J,h,1,-1); G0=gamma_up(N)
+    w,V=np.linalg.eigh(1j*A)
+    ts=np.array([2.0,4.0,6.0,10.0,20.0,40.0])
+    num=[]
+    for t in ts:
+        R=((V*np.exp(-1j*w*t))@V.conj().T).real; G=R@G0@R.T
+        num.append(entropy_block(G, range(100,100+ell)))
+    qp,sgge,vm=qp_curve(J,h,ell,ts)
+    print('h',h,'vmax',vm,'s_GGE(per k-int)',sgge)
+    print('  exact',np.round(num,4)); print('  qp(kappa=1)',np.round(qp,4)); print('  ratio',np.round(np.array(num)/qp,3))
+EOF
+python3 proto.py
+
+Response:
+
+{"returncode":0,"stdout":"h 0.5 vmax 0.9999999986292631 s_GGE(per k-int) 0.38629436112039145\n  exact [ 1.7239  3.08    4.2645  6.8339 13.1335 15.5258]\n  qp(kappa=1) [ 1.2732  2.5465  3.8197  6.3662 12.7324 15.102 ]\n  ratio [1.354 1.21  1.116 1.073 1.032 1.028]\nh 1.0 vmax 1.9999999895948282 s_GGE(per k-int) 0.3862943611199188\n  exact [ 2.7746  5.314   7.8625 12.9344 15.3206 15.5985]\n  qp(kappa=1) [ 2.5465  5.093   7.6394 12.7324 15.102  15.3985]\n  ratio [1.09  1.043 1.029 1.016 1.014 1.013]\nh 2.0 vmax 1.9999999972585263 s_GGE(per k-int) 0.13398192174877746\n  exact [1.0704 1.9292 2.8136 4.5793 5.3921 5.4795]\n  qp(kappa=1) [0.8888 1.7776 2.6664 4.444  5.2485 5.3431]\n  ratio [1.204 1.085 1.055 1.03  1.027 1.026]\n","stderr":""}

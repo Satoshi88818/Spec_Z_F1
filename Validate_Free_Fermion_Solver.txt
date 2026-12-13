@@ -1,0 +1,66 @@
+mkdir -p /home/squire/spacetime && cd /home/squire/spacetime && cat > solver_check.py <<'EOF'
+import numpy as np, scipy.linalg as la, math
+from functools import reduce
+
+# ---------------- exact diagonalisation of the spin chain
+sx = np.array([[0,1],[1,0]],complex); sz = np.array([[1,0],[0,-1]],complex); I2 = np.eye(2,dtype=complex)
+def op(o, j, N):
+    return reduce(np.kron, [o if i==j else I2 for i in range(N)])
+def spin_H(N, J, h, periodic=True):
+    H = np.zeros((2**N,2**N),complex)
+    for j in range(N if periodic else N-1):
+        H -= J*op(sx,j,N)@op(sx,(j+1)%N,N)
+    for j in range(N):
+        H -= h*op(sz,j,N)
+    return H
+def block_entropy_state(psi, N, l):
+    M = psi.reshape(2**l, 2**(N-l))
+    s = la.svdvals(M)**2
+    s = s[s>1e-14]
+    return float(-np.sum(s*np.log(s)))
+
+# ---------------- Majorana free fermions
+def build_A(N, J, h, sJ=+1, sw=-1):
+    A = np.zeros((2*N,2*N))
+    for j in range(N):
+        a, b = 2*j, 2*j+1
+        A[a,b] += 2*h; A[b,a] -= 2*h
+        j2 = (j+1)%N
+        sign = sJ * (sw if j==N-1 else 1)
+        A[b, 2*j2] += 2*J*sign; A[2*j2, b] -= 2*J*sign
+    return A
+def gamma_up(N):
+    G = np.zeros((2*N,2*N))
+    for j in range(N):
+        G[2*j,2*j+1] = -1.0; G[2*j+1,2*j] = 1.0
+    return G
+def evolve(A, G0, t):
+    w, V = np.linalg.eigh(1j*A)
+    R = (V*np.exp(-1j*w*t))@V.conj().T
+    R = R.real
+    return R@G0@R.T
+def entropy_block(G, sites):
+    idx = np.array([k for j in sites for k in (2*j,2*j+1)])
+    nu = np.abs(np.linalg.eigvalsh(1j*G[np.ix_(idx,idx)]))
+    nu = np.sort(nu)[::-1][:len(sites)]
+    nu = np.clip(nu, 0, 1-1e-15)
+    p = (1+nu)/2
+    return float(-np.sum(p*np.log(p)+(1-p)*np.log(1-p)))
+
+N, l, J = 8, 3, 1.0
+for h in [0.4, 1.0]:
+    H = spin_H(N, J, h)
+    psi0 = np.zeros(2**N,complex); psi0[0]=1   # all sigma^z = +1 : basis state index 0 is |up...up>
+    A_opts = {(sJ,sw): build_A(N,J,h,sJ,sw) for sJ in (1,-1) for sw in (1,-1)}
+    ts = [0.3, 0.9, 1.7]
+    ed = [block_entropy_state(la.expm(-1j*H*t)@psi0, N, l) for t in ts]
+    print('h',h,'ED',[round(x,6) for x in ed])
+    for k,A in A_opts.items():
+        ff = [entropy_block(evolve(A, gamma_up(N), t), range(l)) for t in ts]
+        print('  signs',k,[round(x,6) for x in ff], 'maxdiff', max(abs(a-b) for a,b in zip(ed,ff)))
+EOF
+python3 solver_check.py
+
+Response:
+
+{"returncode":0,"stdout":"h 0.4 ED [0.585207, 1.382139, 1.105557]\n  signs (1, 1) [0.292425, 0.700519, 0.917006] maxdiff 0.6816209011681288\n  signs (1, -1) [0.292425, 0.700957, 0.956119] maxdiff 0.6811828760405108\n  signs (-1, 1) [0.292425, 0.700519, 0.917006] maxdiff 0.6816209011681288\n  signs (-1, -1) [0.292425, 0.700957, 0.956119] maxdiff 0.6811828760405108\nh 1.0 ED [0.546984, 1.245941, 1.070697]\n  signs (1, 1) [0.272427, 0.657163, 0.539379] maxdiff 0.5887776323720122\n  signs (1, -1) [0.272426, 0.670308, 0.537987] maxdiff 0.5756331181651492\n  signs (-1, 1) [0.272427, 0.657163, 0.539379] maxdiff 0.5887776323720122\n  signs (-1, -1) [0.272426, 0.670308, 0.537987] maxdiff 0.5756331181651492\n","stderr":""}

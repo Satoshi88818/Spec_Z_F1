@@ -1,0 +1,13 @@
+cd /home/squire/spacetime && python3 - <<'EOF'
+import re
+s=open('solver_check.py').read()
+s=s.replace("""    nu = np.abs(np.linalg.eigvalsh(1j*G[np.ix_(idx,idx)]))
+    nu = np.sort(nu)[::-1][:len(sites)]""","""    ev = np.linalg.eigvalsh(1j*G[np.ix_(idx,idx)])
+    nu = ev[ev > 0]                       # the eigenvalues come in pairs +-nu_m""")
+open('solver_check.py','w').write(s)
+EOF
+python3 solver_check.py
+
+Response:
+
+{"returncode":0,"stdout":"h 0.4 ED [0.585207, 1.382139, 1.105557]\n  signs (1, 1) [0.585207, 1.381912, 1.095202] maxdiff 0.01035544146040146\n  signs (1, -1) [0.585207, 1.382139, 1.105557] maxdiff 1.2989609388114332e-14\n  signs (-1, 1) [0.585207, 1.381912, 1.095202] maxdiff 0.01035544146040146\n  signs (-1, -1) [0.585207, 1.382139, 1.105557] maxdiff 1.2989609388114332e-14\nh 1.0 ED [0.546984, 1.245941, 1.070697]\n  signs (1, 1) [0.546984, 1.235908, 0.936166] maxdiff 0.1345315084278641\n  signs (1, -1) [0.546984, 1.245941, 1.070697] maxdiff 2.6645352591003757e-15\n  signs (-1, 1) [0.546984, 1.235908, 0.936166] maxdiff 0.1345315084278641\n  signs (-1, -1) [0.546984, 1.245941, 1.070697] maxdiff 2.6645352591003757e-15\n","stderr":""}
