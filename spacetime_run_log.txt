@@ -1,0 +1,30 @@
+=== validate ===
+h = 0.4: max |S_ED - S_FF| over 4 times = 1.3e-14; ground state difference 4.2e-15
+h = 1.0: max |S_ED - S_FF| over 4 times = 2.7e-15; ground state difference 1.2e-15
+h = 2.0: max |S_ED - S_FF| over 4 times = 9.3e-15; ground state difference 2.4e-15
+(1 s)
+=== quench ===
+h0=None, h=0.2: vmax 0.40; slope exact 0.2533 (R2 0.99998), quasiparticle 0.2546, document's 4J = 4; late-time |S/S_qp - 1| 0.032; S(T)=15.605 vs 15.452; monotone 1.000; clock error 0.096  [2s]
+h0=None, h=0.5: vmax 1.00; slope exact 0.6329 (R2 0.99988), quasiparticle 0.6366, document's 4J = 4; late-time |S/S_qp - 1| 0.027; S(T)=14.167 vs 15.452; monotone 1.000; clock error 0.091  [2s]
+h0=None, h=1.0: vmax 2.00; slope exact 1.2744 (R2 0.99999), quasiparticle 1.2732, document's 4J = 4; late-time |S/S_qp - 1| 0.014; S(T)=13.920 vs 15.452; monotone 1.000; clock error 0.045  [2s]
+h0=None, h=2.0: vmax 2.00; slope exact 0.4421 (R2 0.99986), quasiparticle 0.4444, document's 4J = 4; late-time |S/S_qp - 1| 0.026; S(T)=4.893 vs 5.359; monotone 1.000; clock error 0.087  [1s]
+h0=3.0, h=0.5: vmax 1.00; slope exact 0.5491 (R2 0.99971), quasiparticle 0.5523, document's 4J = 4; late-time |S/S_qp - 1| 0.034; S(T)=12.090 vs 13.191; monotone 1.000; clock error 0.114  [1s]
+h0=1.5, h=0.5: vmax 1.00; slope exact 0.4327 (R2 0.99906), quasiparticle 0.4392, document's 4J = 4; late-time |S/S_qp - 1| 0.048; S(T)=10.223 vs 10.843; monotone 1.000; clock error 0.172  [2s]
+area law at h = J, t = 50: l=5: S/l = 0.425; l=10: S/l = 0.406; l=20: S/l = 0.396; l=40: S/l = 0.390; l=60: S/l = 0.346; GGE density 0.386
+(10 s)
+=== fronts ===
+h = 0.5: maximal quasiparticle velocity 2 min(J,h) = 1.00; operator front 1.189 (R2 0.9970); correlation front 2.192 (R2 0.9978); mutual-information front 2.182 (R2 0.9994) = 2.18 x the quasiparticle velocity; mutual information at t = 0: 0.0e+00
+   operator-front velocity versus detection threshold: 0.01: 1.042, 0.0001: 1.125, 1e-06: 1.189, 1e-08: 1.265
+h = 1.0: maximal quasiparticle velocity 2 min(J,h) = 2.00; operator front 2.221 (R2 0.9995); correlation front 4.279 (R2 0.9999); mutual-information front 4.185 (R2 0.9999) = 2.09 x the quasiparticle velocity; mutual information at t = 0: 0.0e+00
+   operator-front velocity versus detection threshold: 0.01: 2.048, 0.0001: 2.155, 1e-06: 2.221, 1e-08: 2.264
+h = 2.0: maximal quasiparticle velocity 2 min(J,h) = 2.00; operator front 2.336 (R2 0.9994); correlation front 4.427 (R2 0.9999); mutual-information front 4.333 (R2 0.9998) = 2.17 x the quasiparticle velocity; mutual information at t = 0: 0.0e+00
+   operator-front velocity versus detection threshold: 0.01: 2.048, 0.0001: 2.221, 1e-06: 2.336, 1e-08: 2.427
+(2 s)
+=== ground ===
+h = J: S(l) = (c/3) ln[(N/pi) sin(pi l/N)] + const, fitted c = 0.5001 (R2 1.000000); expected c = 1/2
+h = 0.5: S(16), S(32), S(64) = 0.69899, 0.69899, 0.69899  (area law: saturated, growth 32 to 64 = 7.3e-13)
+h = 2.0: S(16), S(32), S(64) = 0.17769, 0.17769, 0.17769  (area law: saturated, growth 32 to 64 = 7.0e-13)
+(1 s)
+=== report ===
+combined results written to spacetime_results/spacetime_results.json
+(0 s)
