@@ -1,0 +1,54 @@
+mkdir -p /home/squire/spacetime3d && cd /home/squire/spacetime3d && cat > proto_reduction.py <<'EOF'
+import numpy as np, math, scipy.linalg as la
+from scipy.special import jv
+from functools import reduce
+
+def H2(lam):
+    lam = np.clip(lam, 1e-300, 1-1e-16)
+    return -(lam*np.log(lam)+(1-lam)*np.log(1-lam))
+
+def M1_infinite(ell, t):
+    i = np.arange(ell)[:,None]; j = np.arange(ell)[None,:]
+    return ((-1.0)**j) * (1j**(i-j)) * jv(i-j, 4*t)
+
+def M1_torus(L, ell, t):
+    q = 2*np.pi*np.arange(L)/L
+    eps = -2*np.cos(q)
+    x = np.arange(L)
+    u = (np.exp(1j*np.outer(x, q)) * np.exp(-1j*eps*t)) @ np.exp(-1j*np.outer(q, x)) / L   # u[x,y]
+    ub = u[:ell, :]
+    sgn = (-1.0)**np.arange(L)
+    return (ub*sgn) @ ub.conj().T
+
+def entropy_from_mus(mus_list):
+    lam = np.array([0.5])
+    for mu in mus_list:
+        lam = (0.5*(1+np.multiply.outer(lam*2-1, mu))).ravel() if False else lam
+    # build products of mu
+    prod = np.array([1.0])
+    for mu in mus_list:
+        prod = np.multiply.outer(prod, mu).ravel()
+    return float(np.sum(H2(0.5*(1+prod))))
+
+# brute force: d-dim torus, Neel state, block entropy from C_b = U_occ U_occ^dagger
+def brute(L, d, ell, t):
+    q = 2*np.pi*np.arange(L)/L; eps = -2*np.cos(q); x = np.arange(L)
+    u = (np.exp(1j*np.outer(x, q)) * np.exp(-1j*eps*t)) @ np.exp(-1j*np.outer(q, x)) / L
+    ub = u[:ell,:]
+    U = reduce(np.kron, [ub]*d)
+    idx = np.indices((L,)*d).reshape(d,-1).sum(axis=0)
+    occ = (idx % 2 == 0)
+    Cb = U[:, occ] @ U[:, occ].conj().T
+    lam = np.linalg.eigvalsh(Cb)
+    return float(np.sum(H2(lam)))
+
+for d,L,ell,t in [(1,24,5,1.3),(2,12,3,1.1),(2,16,4,1.9),(3,8,2,0.9)]:
+    mt = np.linalg.eigvalsh(M1_torus(L,ell,t))
+    mi = np.linalg.eigvalsh(M1_infinite(ell,t))
+    print(d,L,ell,t, 'brute', round(brute(L,d,ell,t),10), 'reduction(torus)', round(entropy_from_mus([mt]*d),10), 'reduction(infinite Bessel)', round(entropy_from_mus([mi]*d),10))
+EOF
+python3 proto_reduction.py
+
+Response:
+
+{"returncode":0,"stdout":"1 24 5 1.3 brute 2.3988822084 reduction(torus) 2.3988822084 reduction(infinite Bessel) 2.3988822085\n2 12 3 1.1 brute 6.0274507754 reduction(torus) 6.0274507754 reduction(infinite Bessel) 6.0278263989\n2 16 4 1.9 brute 10.8198430926 reduction(torus) 10.8198430926 reduction(infinite Bessel) 10.8205931381\n3 8 2 0.9 brute 5.5293164247 reduction(torus) 5.5293164247 reduction(infinite Bessel) 5.527970411\n","stderr":""}
