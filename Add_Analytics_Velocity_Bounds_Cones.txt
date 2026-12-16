@@ -1,0 +1,46 @@
+cd /home/squire/spacetime3d && python3 - <<'EOF'
+s=open('spacetime3d_experiment.py').read()
+s=s.replace("def part_cones():\n    out = []","""def analytic_speed(model, d, direction):
+    \"\"\"Maximal group velocity along the unit direction n: sup_k grad(eps) . n  (hopping: closed form; Dirac: numerical supremum on a dense grid).\"\"\"
+    n = np.array(direction, float); n /= np.linalg.norm(n)
+    if model == 'hopping':
+        return float(2 * np.sum(np.abs(n)))
+    M = 1500 if d == 2 else 110
+    ks = (np.arange(M) + 0.5) * 2 * np.pi / M - np.pi
+    grids = np.meshgrid(*([ks] * d), indexing='ij')
+    s2 = sum(np.sin(g) ** 2 for g in grids) + 1e-300
+    v = sum(n[a] * 2 * np.sin(grids[a]) * np.cos(grids[a]) / np.sqrt(s2) for a in range(d))
+    return float(np.max(v))
+
+
+def part_cones():
+    out = []""")
+s=s.replace("""                    out.append(dict(model=model, d=d, direction=name, thr_rel=thr, times=times, R=R, speed=sp))""","""                    out.append(dict(model=model, d=d, direction=name, thr_rel=thr, times=times, R=R, speed=sp, analytic=analytic_speed(model, d, dr)))""")
+s=s.replace("""                print(f"d = {d}, {model}, threshold {thr:g} x max: front speeds " + ', '.join(f"{k}: {v:.3f}" for k, v in sp.items()) + f"; anisotropy max/min = {max(sp.values()) / min(sp.values()):.3f}")""","""                an = {r['direction']: r['analytic'] for r in rows}
+                print(f"d = {d}, {model}, threshold {thr:g} x max: front speeds " + ', '.join(f"{k}: {v:.3f}" for k, v in sp.items()) + f"; anisotropy max/min = {max(sp.values()) / min(sp.values()):.3f}; "
+                      f"analytic sup of group velocity: " + ', '.join(f"{v:.3f}" for v in an.values()) + f" (anisotropy {max(an.values()) / min(an.values()):.3f})")""")
+open('spacetime3d_experiment.py','w').write(s)
+EOF
+python3 spacetime3d_experiment.py --part cones 2>&1 | grep "0.01 x max"
+time python3 spacetime3d_experiment.py --part ground 2>&1 | tail -10
+
+Response:
+
+d = 2, hopping, threshold 0.01 x max: front speeds axis (1,0): 2.075, (3,1): 2.135, (2,1): 2.404, diagonal (1,1): 2.934; anisotropy max/min = 1.414; analytic sup of group velocity: 2.000, 2.530, 2.683, 2.828 (anisotropy 1.414)
+d = 2, dirac, threshold 0.01 x max: front speeds axis (1,0): 2.125, (3,1): 2.055, (2,1): 2.236, diagonal (1,1): 2.121; anisotropy max/min = 1.088; analytic sup of group velocity: 1.996, 2.000, 1.998, 2.000 (anisotropy 1.002)
+d = 3, hopping, threshold 0.01 x max: front speeds axis (1,0,0): 3.100, face diagonal (1,1,0): 3.158, body diagonal (1,1,1): 3.464; anisotropy max/min = 1.117; analytic sup of group velocity: 2.000, 2.828, 3.464 (anisotropy 1.732)
+d = 3, dirac, threshold 0.01 x max: front speeds axis (1,0,0): 2.000, face diagonal (1,1,0): 1.886, body diagonal (1,1,1): 2.078; anisotropy max/min = 1.102; analytic sup of group velocity: 1.921, 1.960, 1.999 (anisotropy 1.041)
+/usr/local/lib/python3.12/dist-packages/numpy/lib/_function_base_impl.py:3037: RuntimeWarning: invalid value encountered in divide
+  c /= stddev[:, None]
+/usr/local/lib/python3.12/dist-packages/numpy/lib/_function_base_impl.py:3038: RuntimeWarning: invalid value encountered in divide
+  c /= stddev[None, :]
+massive Dirac vacuum (m = 1), d = 1: S(l) = [1.1864, 1.2387, 1.2444, 1.2445, 1.2445]; fit S = 0.6159 l^0 + 0.6159, R2 = nan
+massive Dirac vacuum (m = 1), d = 2: S(l) = [2.8344, 6.2999, 9.7489, 13.1935, 20.0813, 26.9689]; fit S = 1.7233 l^1 + -0.5988, R2 = 0.999999
+massive Dirac vacuum (m = 1), d = 3: S(l) = [12.0232, 29.3781, 54.6506, 87.8169, 128.886]; fit S = 3.6585 l^2 + -3.3014, R2 = 0.999860
+massless lattice Dirac chain: S = (c/3) ln[(L/pi) sin(pi l/L)] + const, fitted c = 2.0019 (two Dirac points: c = 2)
+2D Fermi sea (half filling): S/l = [1.3845, 1.6213, 1.7944, 2.0442, 2.2252, 2.4847] grows like ln l with slope 0.6145 (R2 0.9997); Dirac vacuum S/l is constant
+(1 s)
+
+real	0m1.244s
+user	0m0.923s
+sys	0m0.087s
