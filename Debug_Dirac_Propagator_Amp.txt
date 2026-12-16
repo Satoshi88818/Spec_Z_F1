@@ -1,0 +1,42 @@
+cd /home/squire/spacetime3d && python3 - <<'EOF'
+import numpy as np, importlib.util, sys
+spec=importlib.util.spec_from_file_location('st','spacetime3d_experiment.py'); st=importlib.util.module_from_spec(spec); spec.loader.exec_module(st)
+t=8.0; L=400
+amp=st.dirac_front_amplitude(2,L,t)
+print('axis amplitude s=0..30:', np.round(amp[0:30,0],4))
+print('diag amplitude s=0..24:', np.round([amp[s,s] for s in range(25)],4))
+print('total norm check sum|U|^2 over r (should be 2 for 2-comp?)', (amp**2).sum())
+# direct check: radial profile averaged over angle
+r=np.hypot(*np.meshgrid(np.minimum(np.arange(L),L-np.arange(L)),np.minimum(np.arange(L),L-np.arange(L)),indexing='ij'))
+for lo in range(0,30,2):
+    m=(r>=lo)&(r<lo+2)
+    print(lo, round(amp[m].mean(),4), round(amp[m].max(),4))
+EOF
+
+Response:
+
+axis amplitude s=0..30: [1.081e-01 1.580e-02 3.240e-02 7.700e-03 1.306e-01 5.760e-02 1.380e-02
+ 6.800e-02 6.380e-02 4.200e-03 3.900e-02 4.460e-02 2.730e-02 3.700e-03
+ 1.730e-02 2.650e-02 2.190e-02 1.720e-02 1.040e-02 6.300e-03 3.100e-03
+ 1.600e-03 7.000e-04 3.000e-04 1.000e-04 0.000e+00 0.000e+00 0.000e+00
+ 0.000e+00 0.000e+00]
+diag amplitude s=0..24: [1.081e-01 0.000e+00 2.720e-02 0.000e+00 1.432e-01 0.000e+00 1.319e-01
+ 0.000e+00 1.025e-01 0.000e+00 3.720e-02 0.000e+00 1.880e-02 0.000e+00
+ 1.700e-03 0.000e+00 1.000e-04 0.000e+00 0.000e+00 0.000e+00 0.000e+00
+ 0.000e+00 0.000e+00 0.000e+00 0.000e+00]
+total norm check sum|U|^2 over r (should be 2 for 2-comp?) 1.0000000000000002
+0 0.019 0.1081
+2 0.0247 0.0422
+4 0.0327 0.1432
+6 0.0315 0.0751
+8 0.0256 0.1319
+10 0.0312 0.1025
+12 0.0118 0.0462
+14 0.0169 0.0372
+16 0.0116 0.0289
+18 0.0034 0.0104
+20 0.0006 0.0031
+22 0.0001 0.0007
+24 0.0 0.0001
+26 0.0 0.0
+28 0.0 0.0
