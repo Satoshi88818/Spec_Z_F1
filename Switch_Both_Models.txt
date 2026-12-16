@@ -1,0 +1,65 @@
+cd /home/squire/spacetime3d && python3 - <<'EOF'
+s=open('spacetime3d_experiment.py').read()
+a=s.index("def ray_peak(amp, direction, L, smax):")
+b=s.index("# =============================================================== part: ground")
+new='''def hopping_front_amplitude(d, L, t):
+    """A(r) = prod_a |J_{r_a}(2t)| for the hopping model (r in FFT order, signed)."""
+    idx = np.arange(L)
+    signed = np.where(idx <= L // 2, idx, idx - L)
+    j = np.abs(jv(signed, 2 * t))
+    return reduce(np.multiply.outer, [j] * d)
+
+
+def ray_front(amp, direction, L, thr_rel):
+    """Euclidean radius of the farthest lattice point s * direction whose amplitude exceeds thr_rel times the global maximum."""
+    smax = L // 2 - 1
+    ss = np.arange(1, smax + 1)
+    idx = tuple((ss[:, None] * np.array(direction)[None, :] % L).T)
+    vals = amp[idx]
+    ok = np.nonzero(vals > thr_rel * amp.max())[0]
+    return float((ss[ok[-1]] if len(ok) else 0) * np.linalg.norm(direction))
+
+
+def part_cones():
+    out = []
+    times_by_d = {2: [8.0, 12.0, 16.0, 20.0, 24.0], 3: [6.0, 9.0, 12.0, 15.0, 18.0]}
+    dirs = {2: {'axis (1,0)': (1, 0), '(3,1)': (3, 1), '(2,1)': (2, 1), 'diagonal (1,1)': (1, 1)},
+            3: {'axis (1,0,0)': (1, 0, 0), 'face diagonal (1,1,0)': (1, 1, 0), 'body diagonal (1,1,1)': (1, 1, 1)}}
+    for d in [2, 3]:
+        L = 400 if d == 2 else 96
+        times = times_by_d[d]
+        amps = {('hopping', t): hopping_front_amplitude(d, L, t) for t in times}
+        amps.update({('dirac', t): dirac_front_amplitude(d, L, t) for t in times})
+        for model in ['hopping', 'dirac']:
+            for thr in [1e-2, 1e-3]:
+                for name, dr in dirs[d].items():
+                    R = [ray_front(amps[(model, t)], dr, L, thr) for t in times]
+                    sp = float(np.polyfit(times, R, 1)[0])
+                    out.append(dict(model=model, d=d, direction=name, thr_rel=thr, times=times, R=R, speed=sp))
+    save('cones', out)
+    for d in [2, 3]:
+        for model in ['hopping', 'dirac']:
+            for thr in [1e-2, 1e-3]:
+                rows = [r for r in out if r['model'] == model and r['d'] == d and r['thr_rel'] == thr]
+                sp = {r['direction']: r['speed'] for r in rows}
+                print(f"d = {d}, {model}, threshold {thr:g} x max: front speeds " + ', '.join(f"{k}: {v:.3f}" for k, v in sp.items()) + f"; anisotropy max/min = {max(sp.values()) / min(sp.values()):.3f}")
+
+
+'''
+s=s[:a]+new+s[b:]
+open('spacetime3d_experiment.py','w').write(s)
+EOF
+python3 spacetime3d_experiment.py --part cones 2>&1 | tail -10
+
+Response:
+
+=== cones ===
+d = 2, hopping, threshold 0.01 x max: front speeds axis (1,0): 2.075, (3,1): 2.135, (2,1): 2.404, diagonal (1,1): 2.934; anisotropy max/min = 1.414
+d = 2, hopping, threshold 0.001 x max: front speeds axis (1,0): 2.100, (3,1): 2.293, (2,1): 2.348, diagonal (1,1): 3.076; anisotropy max/min = 1.465
+d = 2, dirac, threshold 0.01 x max: front speeds axis (1,0): 2.125, (3,1): 2.055, (2,1): 2.236, diagonal (1,1): 2.121; anisotropy max/min = 1.088
+d = 2, dirac, threshold 0.001 x max: front speeds axis (1,0): 2.200, (3,1): 2.214, (2,1): 2.068, diagonal (1,1): 2.333; anisotropy max/min = 1.128
+d = 3, hopping, threshold 0.01 x max: front speeds axis (1,0,0): 3.100, face diagonal (1,1,0): 3.158, body diagonal (1,1,1): 3.464; anisotropy max/min = 1.117
+d = 3, hopping, threshold 0.001 x max: front speeds axis (1,0,0): 2.567, face diagonal (1,1,0): 3.111, body diagonal (1,1,1): 3.637; anisotropy max/min = 1.417
+d = 3, dirac, threshold 0.01 x max: front speeds axis (1,0,0): 2.000, face diagonal (1,1,0): 1.886, body diagonal (1,1,1): 2.078; anisotropy max/min = 1.102
+d = 3, dirac, threshold 0.001 x max: front speeds axis (1,0,0): 2.100, face diagonal (1,1,0): 2.263, body diagonal (1,1,1): 2.309; anisotropy max/min = 1.100
+(2 s)
