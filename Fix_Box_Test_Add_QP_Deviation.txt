@@ -1,0 +1,43 @@
+cd /home/squire/spacetime3d && python3 - <<'EOF'
+s=open('spacetime3d_experiment.py').read()
+# 1. boxes: compare with the quasiparticle curve including saturation
+a=s.index("    # (2) boxes in d = 3: growth follows the total boundary area")
+b=s.index("    # (3) infinite dimension: d up to 8 with small boxes")
+new_boxes='''    # (2) boxes in d = 3: entropy follows the quasiparticle curve, which is built from the boundary of the box
+    for ells in [(8, 12, 16), (6, 6, 24), (4, 16, 20), (10, 10, 10), (24, 32, 40), (32, 32, 32)]:
+        A = 2 * (ells[0] * ells[1] + ells[1] * ells[2] + ells[0] * ells[2])
+        devs = {}
+        for t in [1.5, 3.0, 6.0]:
+            devs[t] = box_entropy(list(ells), t) / qp_box_entropy(list(ells), t)
+        out['boxes'].append(dict(ells=list(ells), area=A, ratio_exact_over_qp={str(k): v for k, v in devs.items()}))
+        print(f"box {ells}: boundary area {A}; exact / quasiparticle entropy at t = 1.5, 3, 6: " + ', '.join(f"{v:.3f}" for v in devs.values()))
+'''
+s=s[:a]+new_boxes+s[b:]
+# 2. infinite dimension: add deviation from the quasiparticle curve
+s=s.replace("""        S_late = box_entropy([ell] * d, 40.0)
+        out['dims'].append(dict(d=d, ell=ell, a_fit=float(fit.x[0]), S_late_over_vol_ln2=S_late / (ell ** d * LN2), n_eig=ell ** d))
+        print(f"d = {d}, l = {ell} ({ell ** d} eigenvalue products): boundary speed a = {fit.x[0]:.4f}; S(t = 40)/(l^d ln2) = {S_late / (ell ** d * LN2):.5f}")""","""        S_late = box_entropy([ell] * d, 40.0)
+        Sq = np.array([qp_box_entropy([ell] * d, t) for t in ts[win]])
+        dev = float(np.max(np.abs(S[win] / Sq - 1)))
+        out['dims'].append(dict(d=d, ell=ell, a_fit=float(fit.x[0]), max_dev_qp=dev, S_late_over_vol_ln2=S_late / (ell ** d * LN2), n_eig=ell ** d))
+        print(f"d = {d}, l = {ell} ({ell ** d} eigenvalue products): fitted boundary speed a = {fit.x[0]:.4f}; max |S/S_qp - 1| = {dev:.3f}; S(t = 40)/(l^d ln2) = {S_late / (ell ** d * LN2):.5f}")""")
+# 3. dimension estimator with larger blocks
+a=s.index("    # (4) dimension estimator from the growth: at fixed t, S ~ l^(d-1)")
+b=s.index("    save('growth', out)")
+new_est='''    # (4) dimension estimator from the growth: at fixed t, S ~ l^(d-1) for l much larger than the front (use the largest blocks)
+    for d, ells in [(1, [64, 128, 256, 512]), (2, [64, 128, 256, 512]), (3, [32, 64, 128, 192])]:
+        t = 2.0
+        S = np.array([box_entropy([l] * d, t) for l in ells])
+        expo_all = float(np.polyfit(np.log(ells), np.log(S), 1)[0])
+        expo_last = float(np.log(S[-1] / S[-2]) / np.log(ells[-1] / ells[-2]))
+        out['estimator'].append(dict(d=d, ells=ells, S=S.tolist(), exponent_all=expo_all, exponent_last=expo_last, d_estimate=expo_last + 1))
+        print(f"dimension estimator from growth (t = 2): d = {d}: exponent between the two largest blocks {expo_last:.3f} (all blocks {expo_all:.3f}), so d = 1 + exponent = {expo_last + 1:.3f}")
+'''
+s=s[:a]+new_est+s[b:]
+open('spacetime3d_experiment.py','w').write(s)
+EOF
+time python3 spacetime3d_experiment.py --part growth 2>&1 | tail -22
+
+Response:
+
+{"returncode":0,"stdout":"d = 2, l = 48: boundary speed a = 2.5949 (8/pi = 2.5465); entropy per unit boundary area per unit time = 0.8993 (4 ln2/pi = 0.8825); curve vs quasiparticle max deviation 0.042; S(t = 4l)/(l^d ln2) = 0.9997\nd = 3, l = 8: boundary speed a = 2.5000 (8/pi = 2.5465); entropy per unit boundary area per unit time = 0.8664 (4 ln2/pi = 0.8825); curve vs quasiparticle max deviation 0.006; S(t = 4l)/(l^d ln2) = 1.0000\nd = 3, l = 12: boundary speed a = 2.6448 (8/pi = 2.5465); entropy per unit boundary area per unit time = 0.9166 (4 ln2/pi = 0.8825); curve vs quasiparticle max deviation 0.021; S(t = 4l)/(l^d ln2) = 1.0000\nd = 3, l = 16: boundary speed a = 2.6365 (8/pi = 2.5465); entropy per unit boundary area per unit time = 0.9137 (4 ln2/pi = 0.8825); curve vs quasiparticle max deviation 0.028; S(t = 4l)/(l^d ln2) = 1.0000\nbox (8, 12, 16): boundary area 832; exact / quasiparticle entropy at t = 1.5, 3, 6: 1.032, 1.008, 1.001\nbox (6, 6, 24): boundary area 648; exact / quasiparticle entropy at t = 1.5, 3, 6: 1.014, 1.006, 1.001\nbox (4, 16, 20): boundary area 928; exact / quasiparticle entropy at t = 1.5, 3, 6: 1.046, 1.010, 1.001\nbox (10, 10, 10): boundary area 600; exact / quasiparticle entropy at t = 1.5, 3, 6: 1.028, 1.006, 1.001\nbox (24, 32, 40): boundary area 6016; exact / quasiparticle entropy at t = 1.5, 3, 6: 1.049, 1.024, 1.007\nbox (32, 32, 32): boundary area 6144; exact / quasiparticle entropy at t = 1.5, 3, 6: 1.049, 1.024, 1.008\nd = 1, l = 4 (4 eigenvalue products): fitted boundary speed a = 2.7531; max |S/S_qp - 1| = 0.148; S(t = 40)/(l^d ln2) = 0.99426\nd = 2, l = 4 (16 eigenvalue products): fitted boundary speed a = 2.7307; max |S/S_qp - 1| = 0.103; S(t = 40)/(l^d ln2) = 0.99995\nd = 3, l = 4 (64 eigenvalue products): fitted boundary speed a = 2.6999; max |S/S_qp - 1| = 0.102; S(t = 40)/(l^d ln2) = 1.00000\nd = 4, l = 4 (256 eigenvalue products): fitted boundary speed a = 2.6418; max |S/S_qp - 1| = 0.116; S(t = 40)/(l^d ln2) = 1.00000\nd = 5, l = 4 (1024 eigenvalue products): fitted boundary speed a = 2.5685; max |S/S_qp - 1| = 0.125; S(t = 40)/(l^d ln2) = 1.00000\nd = 6, l = 4 (4096 eigenvalue products): fitted boundary speed a = 2.4926; max |S/S_qp - 1| = 0.130; S(t = 40)/(l^d ln2) = 1.00000\nd = 7, l = 3 (2187 eigenvalue products): fitted boundary speed a = 2.2714; max |S/S_qp - 1| = 0.133; S(t = 40)/(l^d ln2) = 1.00000\nd = 8, l = 3 (6561 eigenvalue products): fitted boundary speed a = 2.2071; max |S/S_qp - 1| = 0.128; S(t = 40)/(l^d ln2) = 1.00000\ndimension estimator from growth (t = 2): d = 1: exponent between the two largest blocks 0.000 (all blocks 0.000), so d = 1 + exponent = 1.000\ndimension estimator from growth (t = 2): d = 2: exponent between the two largest blocks 1.008 (all blocks 1.018), so d = 1 + exponent = 2.008\ndimension estimator from growth (t = 2): d = 3: exponent between the two largest blocks 2.035 (all blocks 2.080), so d = 1 + exponent = 3.035\n(1 s)\n","stderr":"\nreal\t0m1.697s\nuser\t0m1.550s\nsys\t0m0.144s\n"}

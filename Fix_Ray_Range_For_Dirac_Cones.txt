@@ -1,0 +1,60 @@
+cd /home/squire/spacetime3d && python3 - <<'EOF'
+s=open('spacetime3d_experiment.py').read()
+s=s.replace("""def part_cones():
+    out = []
+    times = [8.0, 12.0, 16.0, 20.0, 24.0]""","""def part_cones():
+    out = []
+    times_by_d = {2: [8.0, 12.0, 16.0, 20.0, 24.0], 3: [6.0, 9.0, 12.0, 15.0, 18.0]}""")
+s=s.replace("""    for d in [2, 3]:
+        L_dirac = 400 if d == 2 else 96
+        for name, dr in dirs[d].items():""","""    for d in [2, 3]:
+        L_dirac = 400 if d == 2 else 96
+        times = times_by_d[d]
+        for name, dr in dirs[d].items():""")
+s=s.replace("""        for t in times:
+            pass
+        amps_by_t = {t: dirac_front_amplitude(d, L_dirac, t) for t in times}
+        for name, dr in dirs[d].items():
+            R_dir = [ray_peak(amps_by_t[t], dr, L_dirac, int(1.2 * t)) for t in times]
+            out.append(dict(model='dirac', d=d, direction=name, R=R_dir))
+    # fit speeds
+    for r in out:
+        r['speed'] = float(np.polyfit(times, r['R'], 1)[0])""","""        amps_by_t = {t: dirac_front_amplitude(d, L_dirac, t) for t in times}
+        for name, dr in dirs[d].items():
+            R_dir = [ray_peak(amps_by_t[t], dr, L_dirac, int(3 * t / np.linalg.norm(dr)) + 2) for t in times]
+            out.append(dict(model='dirac', d=d, direction=name, R=R_dir))
+        for r in out:
+            if r['d'] == d:
+                r['times'] = times
+    # fit speeds
+    for r in out:
+        r['speed'] = float(np.polyfit(r['times'], r['R'], 1)[0])""")
+s=s.replace("""            for t in times:
+                smax = int(3 * t)
+                amps = [np.prod([abs(jv(s * c, 2 * t)) for c in dr]) for s in range(1, smax + 1)]""","""            for t in times:
+                smax = int(3 * t)
+                amps = [np.prod([abs(jv(s * c, 2 * t)) for c in dr]) for s in range(1, smax + 1)]""")
+open('spacetime3d_experiment.py','w').write(s)
+EOF
+python3 spacetime3d_experiment.py --part cones 2>&1 | tail -8
+python3 - <<'EOF'
+import json
+for r in json.load(open('/home/squire/spacetime3d/spacetime3d_results/cones.json')):
+    if r['model']=='dirac': print(r['d'], r['direction'], [round(x,1) for x in r['R']], r['times'])
+EOF
+
+Response:
+
+=== cones ===
+d = 2, hopping: front speeds axis (1,0): 1.925, (3,1): 2.135, (2,1): 2.627, diagonal (1,1): 2.722; anisotropy max/min = 1.414
+d = 2, dirac: front speeds axis (1,0): 0.750, (3,1): 0.316, (2,1): 1.509, diagonal (1,1): 1.344; anisotropy max/min = 4.773
+d = 3, hopping: front speeds axis (1,0,0): 1.900, face diagonal (1,1,0): 2.687, body diagonal (1,1,1): 3.291; anisotropy max/min = 1.732
+d = 3, dirac: front speeds axis (1,0,0): 0.600, face diagonal (1,1,0): 0.943, body diagonal (1,1,1): 1.501; anisotropy max/min = 2.502
+(1 s)
+2 axis (1,0) [4.0, 8.0, 12.0, 18.0, 14.0] [8.0, 12.0, 16.0, 20.0, 24.0]
+2 (3,1) [12.6, 6.3, 12.6, 6.3, 19.0] [8.0, 12.0, 16.0, 20.0, 24.0]
+2 (2,1) [4.5, 6.7, 4.5, 22.4, 26.8] [8.0, 12.0, 16.0, 20.0, 24.0]
+2 diagonal (1,1) [5.7, 8.5, 17.0, 17.0, 28.3] [8.0, 12.0, 16.0, 20.0, 24.0]
+3 axis (1,0,0) [4.0, 4.0, 6.0, 6.0, 12.0] [6.0, 9.0, 12.0, 15.0, 18.0]
+3 face diagonal (1,1,0) [2.8, 5.7, 8.5, 11.3, 14.1] [6.0, 9.0, 12.0, 15.0, 18.0]
+3 body diagonal (1,1,1) [3.5, 6.9, 10.4, 17.3, 20.8] [6.0, 9.0, 12.0, 15.0, 18.0]
