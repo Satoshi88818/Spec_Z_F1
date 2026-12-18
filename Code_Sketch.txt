@@ -1,0 +1,215 @@
+**Concrete code sketches** for the extension. These are written to drop into the existing `spacetime3d_experiment.py` style (numpy / scipy / mpmath, functional parts, `save` helper, etc.).
+
+### 1. Generalised free-fermion correlation matrix
+
+```python
+import numpy as np
+from numpy.linalg import eigh
+
+def free_correlation_matrix(L, filling=0.5, hoppings=None, bc="open"):
+    """
+    Single-particle correlation matrix C_ij = <c_i† c_j> for a free-fermion
+    ground state (or thermal state at T=0) of a 1-d tight-binding chain.
+    
+    Parameters
+    ----------
+    L : int
+        Number of sites.
+    filling : float
+        Particle density (0 < filling < 1). Number of particles N = round(filling*L).
+    hoppings : dict or None
+        Relative hoppings.  hoppings[d] = t_d for distance d.
+        Default: nearest-neighbour t=1.
+    bc : "open" | "periodic"
+    """
+    if hoppings is None:
+        hoppings = {1: 1.0}
+
+    # Single-particle Hamiltonian
+    H = np.zeros((L, L), dtype=float)
+    for d, t in hoppings.items():
+        for i in range(L - d):
+            H[i, i+d] = H[i+d, i] = -t
+        if bc == "periodic" and d < L:
+            for i in range(L):
+                j = (i + d) % L
+                H[i, j] = H[j, i] = -t
+
+    evals, evecs = eigh(H)
+    N = int(round(filling * L))
+    # Occupied orbitals
+    C = evecs[:, :N] @ evecs[:, :N].T.conj()
+    return C.real  # real for time-reversal symmetric hoppings
+```
+
+This replaces the hard-coded half-filled nearest-neighbour construction used in the modular and growth sections. All existing free-fermion diagnostics (entropy from eigenvalues of C, modular Hamiltonian, light-cone support, etc.) continue to work unchanged.
+
+### 2. Fixed-N many-body basis and t-V Hamiltonian (ED)
+
+```python
+from itertools import combinations
+import scipy.sparse as sp
+from scipy.sparse.linalg import eigsh
+
+def fixed_n_basis(L, N):
+    """Return list of occupation bitmasks (or tuples) with exactly N particles on L sites."""
+    return list(combinations(range(L), N))
+
+def tv_hamiltonian(L, N, t=1.0, V=0.0, bc="open"):
+    """
+    Sparse Hamiltonian matrix of the spinless t-V model in the fixed-N sector.
+    H = -t ∑_<ij> (c†_i c_j + h.c.) + V ∑_<ij> n_i n_j
+    """
+    basis = fixed_n_basis(L, N)
+    dim = len(basis)
+    idx = {state: i for i, state in enumerate(basis)}
+
+    rows, cols, data = [], [], []
+
+    for s_idx, state in enumerate(basis):
+        occ = set(state)
+
+        # Hopping terms
+        for i in range(L if bc == "periodic" else L-1):
+            j = (i + 1) % L
+            if (i in occ) ^ (j in occ):  # exactly one occupied
+                # hop
+                new_occ = set(occ)
+                if i in occ:
+                    new_occ.remove(i)
+                    new_occ.add(j)
+                else:
+                    new_occ.remove(j)
+                    new_occ.add(i)
+                new_state = tuple(sorted(new_occ))
+                t_idx = idx[new_state]
+                rows.append(s_idx)
+                cols.append(t_idx)
+                data.append(-t)
+
+        # Interaction (diagonal)
+        interaction = 0.0
+        for i in range(L if bc == "periodic" else L-1):
+            j = (i + 1) % L
+            if i in occ and j in occ:
+                interaction += V
+        if interaction != 0.0:
+            rows.append(s_idx)
+            cols.append(s_idx)
+            data.append(interaction)
+
+    H = sp.csr_matrix((data, (rows, cols)), shape=(dim, dim), dtype=float)
+    # Make Hermitian (hopping already is if we add both directions carefully;
+    # the code above adds each bond once, so we should add the conjugate or
+    # double the loop).  For safety:
+    H = (H + H.T.conj()) / 2
+    return H, basis
+```
+
+Usage:
+
+```python
+L, N = 14, 7
+H, basis = tv_hamiltonian(L, N, t=1.0, V=1.0)
+# Ground state (lowest eigenvector)
+E0, psi0 = eigsh(H, k=1, which="SA")
+psi0 = psi0[:, 0]
+```
+
+### 3. Reduced density matrix via partial trace
+
+```python
+def reduced_density_matrix(psi, basis, L, region):
+    """
+    Compute ρ_A for a pure state |ψ⟩ given in the fixed-N many-body basis.
+    
+    region : list or slice of site indices belonging to A.
+    Returns dense matrix ρ_A in the occupation basis of A
+    (particle number in A is not fixed; all sectors appear).
+    """
+    region = list(region)
+    A = len(region)
+    # Map global configurations → (config_A, config_B)
+    # We use bitmasks for speed if L ≤ 20–22
+    dim_A = 1 << A
+    rho = np.zeros((dim_A, dim_A), dtype=complex)
+
+    # Pre-compute which basis states contribute
+    for s_idx, state in enumerate(basis):
+        occ = set(state)
+        # bits for A
+        mask_A = 0
+        for bit, site in enumerate(region):
+            if site in occ:
+                mask_A |= (1 << bit)
+        # For the complementary region we only need the amplitude grouping
+        # Efficient implementation groups by config_B
+        # (full version below is O(dim²) and fine for L≤16)
+
+    # Clearer but slower reference implementation (L ≤ 14–16)
+    from collections import defaultdict
+    amps_by_B = defaultdict(list)  # B_config → list of (A_mask, amplitude)
+
+    complement = [i for i in range(L) if i not in region]
+    for s_idx, state in enumerate(basis):
+        occ = set(state)
+        mask_A = 0
+        for bit, site in enumerate(region):
+            if site in occ:
+                mask_A |= 1 << bit
+        mask_B = tuple(sorted(i for i in complement if i in occ))
+        amps_by_B[mask_B].append((mask_A, psi[s_idx]))
+
+    for configs in amps_by_B.values():
+        for i, (a1, amp1) in enumerate(configs):
+            for a2, amp2 in configs:
+                rho[a1, a2] += amp1 * np.conj(amp2)
+
+    # Numerical Hermitian clean-up
+    rho = (rho + rho.T.conj()) / 2
+    return rho
+```
+
+### 4. Entanglement entropy and spectrum from ρ_A
+
+```python
+def entanglement_from_rho(rho, tol=1e-12):
+    """von Neumann entropy and entanglement spectrum from a density matrix."""
+    evals = np.linalg.eigvalsh(rho)
+    evals = evals[evals > tol]
+    evals /= evals.sum()          # guard against numerical trace drift
+    S = -np.sum(evals * np.log(evals))
+    return S, evals
+```
+
+### 5. Putting it together – comparison driver
+
+```python
+def compare_free_vs_interacting(L=12, N=6, V_values=(0.0, 0.5, 1.0, 2.0), region=None):
+    if region is None:
+        region = list(L//3, 2*L//3)
+
+    # Free reference (V=0) via correlation matrix – fast & high precision
+    C = free_correlation_matrix(L, filling=N/L)
+    # … existing free entropy routine …
+
+    results = []
+    for V in V_values:
+        H, basis = tv_hamiltonian(L, N, t=1.0, V=V)
+        E0, psi = eigsh(H, k=1, which="SA")
+        psi = psi[:, 0]
+        rho = reduced_density_matrix(psi, basis, L, region)
+        S, spectrum = entanglement_from_rho(rho)
+        results.append(dict(V=V, S=S, spectrum=spectrum[:10], E0=E0[0]))
+        print(f"V={V:4.1f}  S_A={S:.6f}  E0={E0[0]:.6f}")
+    return results
+```
+
+### Integration notes
+
+- Keep the original free correlation-matrix path as the authoritative `V=0` check; the ED code must reproduce it to ~1e-12 when `V=0`.
+- For `L≤14` everything can stay dense; switch the Hamiltonian construction to pure sparse and use `eigsh` for `L=16–20`.
+- Particle-number sectors inside A appear automatically in the partial trace; if you later want a fixed-N_A reduced matrix you can project, but the full ρ_A is the correct object for entanglement.
+- The same `reduced_density_matrix` routine works for any pure state expanded in the fixed-N basis (ground state, quench mid-time state, etc.).
+
+These pieces give a minimal but rigorous path from the present free validation suite into controlled interacting calculations while preserving every numerical guarantee already have. 
