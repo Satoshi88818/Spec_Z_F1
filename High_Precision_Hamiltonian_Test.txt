@@ -1,0 +1,48 @@
+cd /home/squire/spacetime3d && python3 - <<'EOF'
+s=open('spacetime3d_experiment.py').read()
+a=s.index("def part_modular():")
+b=s.index("def part_report():")
+new='''def part_modular():
+    """Entanglement Hamiltonian K = ln[(1-C)/C] of an interval in the half-filled chain, in 60-digit arithmetic
+    (the entanglement spectrum spans +-60, far beyond double precision), against the Bisognano-Wichmann form pi x (l - x) / l."""
+    import mpmath as mp
+    mp.mp.dps = 80
+    out = []
+    for ell in [12, 24, 40]:
+        C = mp.matrix(ell, ell)
+        for i in range(ell):
+            for j in range(ell):
+                C[i, j] = mp.mpf(1) / 2 if i == j else mp.sin(mp.pi * (i - j) / 2) / (mp.pi * (i - j))
+        w, V = mp.eigsy(C)
+        lam = mp.matrix(ell, ell)
+        for i in range(ell):
+            lam[i, i] = mp.log((1 - w[i]) / w[i])
+        K = V * lam * V.T
+        hop = np.array([float(K[j, j + 1]) for j in range(ell - 1)])
+        bw = np.array([math.pi * (j + 1) * (ell - (j + 1)) / ell for j in range(ell - 1)])
+        mid = slice(ell // 5, ell - ell // 5 - 1)
+        ratio = np.abs(hop[mid]) / bw[mid]
+        spectrum_max = float(max(abs(mp.log((1 - x) / x)) for x in w))
+        out.append(dict(ell=ell, ratio_median=float(np.median(ratio)), ratio_min=float(ratio.min()), ratio_max=float(ratio.max()), max_entanglement_energy=spectrum_max))
+        print(f"interval of {ell} sites: |K_(i,i+1)| / [pi i (l-i)/l] in the middle: median {np.median(ratio):.4f}, range {ratio.min():.4f} to {ratio.max():.4f}; largest single-particle entanglement energy {spectrum_max:.1f}")
+    save('modular', dict(rows=out))
+
+
+'''
+s=s[:a]+new+s[b:]
+s=s.replace("    d['modular'].pop('hop', None); d['modular'].pop('bw', None)\n","")
+open('spacetime3d_experiment.py','w').write(s)
+EOF
+time python3 spacetime3d_experiment.py --part modular 2>&1 | tail -6
+
+Response:
+
+=== modular ===
+interval of 12 sites: |K_(i,i+1)| / [pi i (l-i)/l] in the middle: median 1.0445, range 1.0294 to 1.0608; largest single-particle entanglement energy 17.8
+interval of 24 sites: |K_(i,i+1)| / [pi i (l-i)/l] in the middle: median 1.0488, range 1.0231 to 1.0698; largest single-particle entanglement energy 38.6
+interval of 40 sites: |K_(i,i+1)| / [pi i (l-i)/l] in the middle: median 1.0532, range 1.0266 to 1.0728; largest single-particle entanglement energy 66.6
+(2 s)
+
+real	0m4.316s
+user	0m2.066s
+sys	0m0.133s

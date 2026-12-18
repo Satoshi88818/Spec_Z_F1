@@ -1,0 +1,87 @@
+cd /home/squire/spacetime3d && time python3 spacetime3d_experiment.py > run_log.txt 2>&1; grep -v Warning run_log.txt | cut -c1-400
+
+Response:
+
+=== validate ===
+exact diagonalisation (open chain, 10 sites, block of 3): max |S_ED - S_correlation-matrix| = 2.7e-15
+brute force vs reduction, d = 1, L = 24, l = 5, t = 1.3: 2.3988822084 vs 2.3988822084 (diff 8.9e-16)
+brute force vs reduction, d = 2, L = 12, l = 3, t = 1.1: 6.0274507754 vs 6.0274507754 (diff 8.9e-16)
+brute force vs reduction, d = 2, L = 16, l = 4, t = 1.9: 10.8198430926 vs 10.8198430926 (diff 0.0e+00)
+brute force vs reduction, d = 3, L = 8, l = 2, t = 0.9: 5.5293164247 vs 5.5293164247 (diff 8.9e-16)
+brute force vs reduction, d = 3, L = 10, l = 3, t = 1.4: 18.6577980614 vs 18.6577980614 (diff 0.0e+00)
+infinite lattice vs torus L = 200, d = 1, l = 8, t = 6.0: diff 3.6e-15
+infinite lattice vs torus L = 100, d = 2, l = 6, t = 5.0: diff 0.0e+00
+infinite lattice vs torus L = 48, d = 3, l = 4, t = 3.0: diff 0.0e+00
+M1 hermitian and |mu| <= 1: worst violation 2.0e-15
+(4 s)
+=== growth ===
+d = 1, l = 20: boundary speed a = 2.6305 (8/pi = 2.5465); entropy per unit boundary area per unit time = 0.9117 (4 ln2/pi = 0.8825); curve vs quasiparticle max deviation 0.048; S(t = 4l)/(l^d ln2) = 0.9852
+d = 1, l = 40: boundary speed a = 2.5984 (8/pi = 2.5465); entropy per unit boundary area per unit time = 0.9005 (4 ln2/pi = 0.8825); curve vs quasiparticle max deviation 0.048; S(t = 4l)/(l^d ln2) = 0.9846
+d = 1, l = 80: boundary speed a = 2.5764 (8/pi = 2.5465); entropy per unit boundary area per unit time = 0.8929 (4 ln2/pi = 0.8825); curve vs quasiparticle max deviation 0.048; S(t = 4l)/(l^d ln2) = 0.9836
+d = 2, l = 12: boundary speed a = 2.6512 (8/pi = 2.5465); entropy per unit boundary area per unit time = 0.9188 (4 ln2/pi = 0.8825); curve vs quasiparticle max deviation 0.032; S(t = 4l)/(l^d ln2) = 0.9997
+d = 2, l = 24: boundary speed a = 2.6230 (8/pi = 2.5465); entropy per unit boundary area per unit time = 0.9091 (4 ln2/pi = 0.8825); curve vs quasiparticle max deviation 0.041; S(t = 4l)/(l^d ln2) = 0.9997
+d = 2, l = 48: boundary speed a = 2.5949 (8/pi = 2.5465); entropy per unit boundary area per unit time = 0.8993 (4 ln2/pi = 0.8825); curve vs quasiparticle max deviation 0.042; S(t = 4l)/(l^d ln2) = 0.9997
+d = 3, l = 8: boundary speed a = 2.5000 (8/pi = 2.5465); entropy per unit boundary area per unit time = 0.8664 (4 ln2/pi = 0.8825); curve vs quasiparticle max deviation 0.006; S(t = 4l)/(l^d ln2) = 1.0000
+d = 3, l = 12: boundary speed a = 2.6448 (8/pi = 2.5465); entropy per unit boundary area per unit time = 0.9166 (4 ln2/pi = 0.8825); curve vs quasiparticle max deviation 0.021; S(t = 4l)/(l^d ln2) = 1.0000
+d = 3, l = 16: boundary speed a = 2.6365 (8/pi = 2.5465); entropy per unit boundary area per unit time = 0.9137 (4 ln2/pi = 0.8825); curve vs quasiparticle max deviation 0.028; S(t = 4l)/(l^d ln2) = 1.0000
+box (8, 12, 16): boundary area 832; exact / quasiparticle entropy at t = 1.5, 3, 6: 1.032, 1.008, 1.001
+box (6, 6, 24): boundary area 648; exact / quasiparticle entropy at t = 1.5, 3, 6: 1.014, 1.006, 1.001
+box (4, 16, 20): boundary area 928; exact / quasiparticle entropy at t = 1.5, 3, 6: 1.046, 1.010, 1.001
+box (10, 10, 10): boundary area 600; exact / quasiparticle entropy at t = 1.5, 3, 6: 1.028, 1.006, 1.001
+box (24, 32, 40): boundary area 6016; exact / quasiparticle entropy at t = 1.5, 3, 6: 1.049, 1.024, 1.007
+box (32, 32, 32): boundary area 6144; exact / quasiparticle entropy at t = 1.5, 3, 6: 1.049, 1.024, 1.008
+d = 1, l = 4 (4 eigenvalue products): fitted boundary speed a = 2.7531; max |S/S_qp - 1| = 0.148; S(t = 40)/(l^d ln2) = 0.99426
+d = 2, l = 4 (16 eigenvalue products): fitted boundary speed a = 2.7307; max |S/S_qp - 1| = 0.103; S(t = 40)/(l^d ln2) = 0.99995
+d = 3, l = 4 (64 eigenvalue products): fitted boundary speed a = 2.6999; max |S/S_qp - 1| = 0.102; S(t = 40)/(l^d ln2) = 1.00000
+d = 4, l = 4 (256 eigenvalue products): fitted boundary speed a = 2.6418; max |S/S_qp - 1| = 0.116; S(t = 40)/(l^d ln2) = 1.00000
+d = 5, l = 4 (1024 eigenvalue products): fitted boundary speed a = 2.5685; max |S/S_qp - 1| = 0.125; S(t = 40)/(l^d ln2) = 1.00000
+d = 6, l = 4 (4096 eigenvalue products): fitted boundary speed a = 2.4926; max |S/S_qp - 1| = 0.130; S(t = 40)/(l^d ln2) = 1.00000
+d = 7, l = 3 (2187 eigenvalue products): fitted boundary speed a = 2.2714; max |S/S_qp - 1| = 0.133; S(t = 40)/(l^d ln2) = 1.00000
+d = 8, l = 3 (6561 eigenvalue products): fitted boundary speed a = 2.2071; max |S/S_qp - 1| = 0.128; S(t = 40)/(l^d ln2) = 1.00000
+dimension estimator from growth (t = 2): d = 1: exponent between the two largest blocks 0.000 (all blocks 0.000), so d = 1 + exponent = 1.000
+dimension estimator from growth (t = 2): d = 2: exponent between the two largest blocks 1.008 (all blocks 1.018), so d = 1 + exponent = 2.008
+dimension estimator from growth (t = 2): d = 3: exponent between the two largest blocks 2.035 (all blocks 2.080), so d = 1 + exponent = 3.035
+(1 s)
+=== cones ===
+d = 2, hopping, threshold 0.01 x max: front speeds axis (1,0): 2.075, (3,1): 2.135, (2,1): 2.404, diagonal (1,1): 2.934; anisotropy max/min = 1.414; analytic sup of group velocity: 2.000, 2.530, 2.683, 2.828 (anisotropy 1.414)
+d = 2, hopping, threshold 0.001 x max: front speeds axis (1,0): 2.100, (3,1): 2.293, (2,1): 2.348, diagonal (1,1): 3.076; anisotropy max/min = 1.465; analytic sup of group velocity: 2.000, 2.530, 2.683, 2.828 (anisotropy 1.414)
+d = 2, dirac, threshold 0.01 x max: front speeds axis (1,0): 2.125, (3,1): 2.055, (2,1): 2.236, diagonal (1,1): 2.121; anisotropy max/min = 1.088; analytic sup of group velocity: 1.996, 2.000, 1.998, 2.000 (anisotropy 1.002)
+d = 2, dirac, threshold 0.001 x max: front speeds axis (1,0): 2.200, (3,1): 2.214, (2,1): 2.068, diagonal (1,1): 2.333; anisotropy max/min = 1.128; analytic sup of group velocity: 1.996, 2.000, 1.998, 2.000 (anisotropy 1.002)
+d = 3, hopping, threshold 0.01 x max: front speeds axis (1,0,0): 3.100, face diagonal (1,1,0): 3.158, body diagonal (1,1,1): 3.464; anisotropy max/min = 1.117; analytic sup of group velocity: 2.000, 2.828, 3.464 (anisotropy 1.732)
+d = 3, hopping, threshold 0.001 x max: front speeds axis (1,0,0): 2.567, face diagonal (1,1,0): 3.111, body diagonal (1,1,1): 3.637; anisotropy max/min = 1.417; analytic sup of group velocity: 2.000, 2.828, 3.464 (anisotropy 1.732)
+d = 3, dirac, threshold 0.01 x max: front speeds axis (1,0,0): 2.000, face diagonal (1,1,0): 1.886, body diagonal (1,1,1): 2.078; anisotropy max/min = 1.102; analytic sup of group velocity: 1.921, 1.960, 1.999 (anisotropy 1.041)
+d = 3, dirac, threshold 0.001 x max: front speeds axis (1,0,0): 2.100, face diagonal (1,1,0): 2.263, body diagonal (1,1,1): 2.309; anisotropy max/min = 1.100; analytic sup of group velocity: 1.921, 1.960, 1.999 (anisotropy 1.041)
+(2 s)
+=== ground ===
+  p = np.polyfit(x, S, 1)
+  c /= stddev[:, None]
+  c /= stddev[None, :]
+massive Dirac vacuum (m = 1), d = 1: S(l) = [1.1864, 1.2387, 1.2444, 1.2445, 1.2445]; fit S = 0.6159 l^0 + 0.6159, R2 = nan
+massive Dirac vacuum (m = 1), d = 2: S(l) = [2.8344, 6.2999, 9.7489, 13.1935, 20.0813, 26.9689]; fit S = 1.7233 l^1 + -0.5988, R2 = 0.999999
+massive Dirac vacuum (m = 1), d = 3: S(l) = [12.0232, 29.3781, 54.6506, 87.8169, 128.886]; fit S = 3.6585 l^2 + -3.3014, R2 = 0.999860
+massless lattice Dirac chain: S = (c/3) ln[(L/pi) sin(pi l/L)] + const, fitted c = 2.0019 (two Dirac points: c = 2)
+2D Fermi sea (half filling): S/l = [1.3845, 1.6213, 1.7944, 2.0442, 2.2252, 2.4847] grows like ln l with slope 0.6145 (R2 0.9997); Dirac vacuum S/l is constant
+(0 s)
+=== infinity ===
+d = 1: staggered-density envelope decays as t^-0.499 (predicted -d/2 = -0.5); entropy deficit of an 8^1 block decays as t^-1.002 (predicted -0.5)
+d = 2: staggered-density envelope decays as t^-0.998 (predicted -d/2 = -1.0); entropy deficit of an 8^2 block decays as t^-2.001 (predicted -1.0)
+d = 3: staggered-density envelope decays as t^-1.498 (predicted -d/2 = -1.5); entropy deficit of an 8^3 block decays as t^-3.001 (predicted -1.5)
+1D torus L = 40: first time the torus entropy differs from the infinite lattice by more than 1e-8: t = 4.25 (the fastest pairs wrap when 4t = L - l, i.e. t = 8.0)
+1D torus L = 80: first time the torus entropy differs from the infinite lattice by more than 1e-8: t = 13.0 (the fastest pairs wrap when 4t = L - l, i.e. t = 18.0)
+1D torus L = 160: first time the torus entropy differs from the infinite lattice by more than 1e-8: t = 31.25 (the fastest pairs wrap when 4t = L - l, i.e. t = 38.0)
+d = 1: number of sites correlated with the origin at t = 8, 16, 32: [73, 147, 295]; growth exponent 1.007 (predicted d = 1)
+d = 2: number of sites correlated with the origin at t = 8, 16, 32: [5329, 21609, 86081]; growth exponent 2.007 (predicted d = 2)
+d = 3: number of sites correlated with the origin at t = 8, 16, 32: [389009, 3164439, 21992048]; growth exponent 2.911 (predicted d = 3)
+(0 s)
+=== modular ===
+interval of 12 sites: |K_(i,i+1)| / [pi i (l-i)/l] in the middle: median 1.0445, range 1.0294 to 1.0608; largest single-particle entanglement energy 17.8
+interval of 24 sites: |K_(i,i+1)| / [pi i (l-i)/l] in the middle: median 1.0488, range 1.0231 to 1.0698; largest single-particle entanglement energy 38.6
+interval of 40 sites: |K_(i,i+1)| / [pi i (l-i)/l] in the middle: median 1.0532, range 1.0266 to 1.0728; largest single-particle entanglement energy 66.6
+(1 s)
+=== report ===
+combined results written
+(0 s)
+
+real	0m12.675s
+user	0m8.781s
+sys	0m0.587s

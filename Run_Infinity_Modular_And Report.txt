@@ -1,0 +1,25 @@
+cd /home/squire/spacetime3d && time python3 spacetime3d_experiment.py --part infinity modular report 2>&1 | grep -v Warning | tail -20
+
+Response:
+
+=== infinity ===
+d = 1: staggered-density envelope decays as t^-0.499 (predicted -d/2 = -0.5); entropy deficit of an 8^1 block decays as t^-1.002 (predicted -0.5)
+d = 2: staggered-density envelope decays as t^-0.998 (predicted -d/2 = -1.0); entropy deficit of an 8^2 block decays as t^-2.001 (predicted -1.0)
+d = 3: staggered-density envelope decays as t^-1.498 (predicted -d/2 = -1.5); entropy deficit of an 8^3 block decays as t^-3.001 (predicted -1.5)
+1D torus L = 40: first time the torus entropy differs from the infinite lattice by more than 1e-8: t = 4.25 (the fastest pairs wrap when 4t = L - l, i.e. t = 8.0)
+1D torus L = 80: first time the torus entropy differs from the infinite lattice by more than 1e-8: t = 13.0 (the fastest pairs wrap when 4t = L - l, i.e. t = 18.0)
+1D torus L = 160: first time the torus entropy differs from the infinite lattice by more than 1e-8: t = 31.25 (the fastest pairs wrap when 4t = L - l, i.e. t = 38.0)
+d = 1: number of sites correlated with the origin at t = 8, 16, 32: [73, 147, 295]; growth exponent 1.007 (predicted d = 1)
+d = 2: number of sites correlated with the origin at t = 8, 16, 32: [5329, 21609, 86081]; growth exponent 2.007 (predicted d = 2)
+d = 3: number of sites correlated with the origin at t = 8, 16, 32: [389009, 3164439, 21992048]; growth exponent 2.911 (predicted d = 3)
+(1 s)
+=== modular ===
+entanglement Hamiltonian of an interval of 40 sites in the half-filled chain: |K_(i,i+1)| / [pi i (l-i)/l] in the middle: median 0.6373, range 0.5844 to 0.7955
+(0 s)
+=== report ===
+combined results written
+(0 s)
+
+real	0m4.093s
+user	0m0.717s
+sys	0m0.181s

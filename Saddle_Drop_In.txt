@@ -1,0 +1,61 @@
+The complex-saddle solver:
+
+** complex_saddle.py`**
+
+### What it does
+- **Hopping model** (`ε = -2 ∑ cos kₐ`): exact closed-form decay rate  
+  \(\gamma(\mathbf{v}) = \sum_a \bigl(\kappa_a |v_a| - 2\sinh\kappa_a\bigr)\)  
+  with \(\kappa_a = \operatorname{acosh}(|v_a|/2)\) when \(|v_a|>2\) (and 0 otherwise).  
+  The true asymptotic support edge (\(\gamma=0\)) coincides with the real \(\ell_1\)-ball of radius 2. A practical finite-amplitude contour sits a little outside, at the speed where \(\gamma\) equals a small target (default \(10^{-4}\)).
+
+- **Massless lattice Dirac** (`ε = 2 √(∑ sin²kₐ)`): numerical complex Newton solver for the stationary-point equations, same interface.
+
+- Returns the speed at which \(\operatorname{Im}\phi = \gamma_{\rm target}\). This is the quantity that should be compared with a finite-threshold front extracted from a simulation of finite duration.
+
+### Key numerical observation (from the run)
+For a 1 % amplitude threshold the measured fronts sit where the complex-saddle decay rate is still extremely small (\(\gamma\sim 10^{-3}\)–\(10^{-2}\)). That is why they overshoot the real group-velocity bound by a few percent: the exponential tail has not yet become negligible. The body-diagonal hopping case (measured 3.464 vs real bound 3.464) is already saturating the asymptotic edge, consistent with a larger \(\gamma\) rise in that direction.
+
+### Drop-in for `spacetime3d_experiment.py`
+Add near the top:
+
+```python
+from complex_saddle import analytic_speed_complex, complex_front_speed
+```
+
+Then inside `part_cones` (or wherever the original `analytic_speed` is called) you can keep the real bound and add the complex one:
+
+```python
+# original real group-velocity bound
+sp_real = analytic_speed(model, d, dr)
+
+# complex-saddle practical front (γ ≈ 1e-4)
+sp_cplx = analytic_speed_complex(model, d, dr, gamma_target=1e-4)
+
+out.append(dict(
+    ...,
+    analytic_real=sp_real,
+    analytic_complex=sp_cplx,
+))
+```
+
+Or, if you simply want to replace the analytic column:
+
+```python
+analytic=analytic_speed_complex(model, d, dr, gamma_target=1e-4)
+```
+
+### Standalone usage
+```bash
+python3 complex_saddle.py
+```
+prints a side-by-side comparison with the measured fronts from your original log for two different \(\gamma\) targets.
+
+You can also call the lower-level routines directly:
+
+```python
+from complex_saddle import complex_front_speed, hopping_gamma_exact
+res = complex_front_speed((1,1), model="hopping", gamma_target=1e-3)
+print(res["speed"], res["gamma"], res["saddle"])
+```
+
+The solver is robust for the directions appearing in the experiment; for production use you may want to raise `gamma_target` to \(3\times10^{-3}\)–\(10^{-2}\) if you want a closer match to a 1 % contour at the particular times used in the original runs.
