@@ -1,0 +1,45 @@
+cd /home/squire/w && cat > proto8.py <<'E'
+import numpy as np, math
+import spacetime3d_experiment as m
+# free calibration on a large open chain (L = 160): same estimator, larger r
+L = 160; sites, bonds = m.cluster_bonds((L,)); occ = [k for k in range(L) if k % 2 == 0]
+h = np.zeros((L, L))
+for i, j in bonds: h[i, j] = h[j, i] = -1.0
+w, V = np.linalg.eigh(h)
+def ent(C, reg): 
+    return float(np.sum(m.H2(np.linalg.eigvalsh(C[np.ix_(reg, reg)]))))
+A = [60, 61]
+def MI_series(rs, times):
+    out = np.zeros((len(rs), len(times)))
+    for ti, t in enumerate(times):
+        U = (V*np.exp(-1j*w*t))@V.conj().T; C = U[:, occ]@U[:, occ].conj().T; SA = ent(C, A)
+        for a, r in enumerate(rs):
+            B = [60+r, 61+r]; out[a, ti] = SA + ent(C, B) - ent(C, A+B)
+    return out
+def onset(series, times, thr):
+    res = []
+    for s in series:
+        idx = np.nonzero(s > thr)[0]
+        if len(idx) == 0: res.append(np.nan); continue
+        j = idx[0]; res.append(times[j] if j == 0 else times[j-1] + (thr-s[j-1])*(times[j]-times[j-1])/(s[j]-s[j-1]))
+    return np.array(res)
+times = np.linspace(0, 12, 121)
+for rs in [list(range(4, 9)), list(range(8, 25, 4)), list(range(24, 61, 12))]:
+    S = MI_series(rs, times)
+    for thr in [1e-3, 1e-4, 1e-6]:
+        o = onset(S, times, thr); ok = ~np.isnan(o)
+        print('r =', rs, 'thr', thr, 'speed', round(float(np.polyfit(o[ok], np.array(rs)[ok], 1)[0]), 3))
+E
+timeout 250 python3 proto8.py
+
+Response:
+
+r = [4, 5, 6, 7, 8] thr 0.001 speed 4.628
+r = [4, 5, 6, 7, 8] thr 0.0001 speed 5.177
+r = [4, 5, 6, 7, 8] thr 1e-06 speed 6.518
+r = [8, 12, 16, 20, 24] thr 0.001 speed 4.287
+r = [8, 12, 16, 20, 24] thr 0.0001 speed 4.479
+r = [8, 12, 16, 20, 24] thr 1e-06 speed 4.863
+r = [24, 36, 48, 60] thr 0.001 speed 4.124
+r = [24, 36, 48, 60] thr 0.0001 speed 4.223
+r = [24, 36, 48, 60] thr 1e-06 speed 4.404

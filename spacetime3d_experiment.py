@@ -22,9 +22,11 @@ Parts
   modular    entanglement Hamiltonian of an interval versus the Bisognano-Wichmann form
   interacting  exact diagonalisation of the spinless t-V model on small clusters (d = 1, 2, 3): V = 0 reproduces the free-fermion
                results to ~1e-12; V > 0 shows how interactions change Neel-quench entanglement growth and ground-state entropy
+  dynamics   interacting quench dynamics on larger chains (Lanczos / sparse ED up to L = 20): entanglement growth rate versus V and L, Loschmidt echo and
+             recurrences, mutual-information fronts (with a free-fermion calibration of the front estimator)
   report     combine the saved results
 
-Usage      python spacetime3d_experiment.py --part validate growth cones ground infinity modular interacting report
+Usage      python spacetime3d_experiment.py --part validate growth cones ground infinity modular interacting dynamics report
 Needs      numpy, scipy.   Results are written to ./spacetime3d_results/*.json
 """
 import argparse, json, math, os, time
@@ -32,7 +34,9 @@ from functools import reduce
 import numpy as np
 import scipy.linalg as la
 from scipy.special import jv
-from scipy.optimize import least_squares
+from scipy.optimize import least_squares, curve_fit, brentq
+from scipy.ndimage import map_coordinates
+from scipy.sparse.csgraph import shortest_path
 from itertools import combinations
 import scipy.sparse as sp
 from scipy.sparse.linalg import eigsh, expm_multiply
@@ -50,6 +54,41 @@ def save(name, obj):
 def load(name):
     with open(os.path.join(OUT, name + '.json')) as f:
         return json.load(f)
+
+
+# ---- pass/fail registry: every quantitative claim the script makes is turned into a check.
+#      FAIL = a claim that must hold (makes the run exit non-zero); WARN = a known limitation or an unexplained discrepancy that is reported but not fatal.
+CHECKS = []
+
+
+def check(part, name, ok, detail='', severity='fail'):
+    ok = bool(ok)
+    status = 'PASS' if ok else ('FAIL' if severity == 'fail' else 'WARN')
+    CHECKS.append(dict(part=part, name=name, status=status, detail=detail))
+    print(f'  [{status}] {name}' + (f' -- {detail}' if detail else ''))
+    return ok
+
+
+def save_checks(part):
+    path = os.path.join(OUT, 'checks.json')
+    allc = json.load(open(path)) if os.path.exists(path) else {}
+    allc[part] = [c for c in CHECKS if c['part'] == part]
+    with open(path, 'w') as f:
+        json.dump(allc, f, indent=1)
+
+
+def summary():
+    allc = json.load(open(os.path.join(OUT, 'checks.json'))) if os.path.exists(os.path.join(OUT, 'checks.json')) else {}
+    rows = [c for cs in allc.values() for c in cs]
+    n = {s: sum(c['status'] == s for c in rows) for s in ('PASS', 'WARN', 'FAIL')}
+    print('\n================ summary of checks ================')
+    for part, cs in allc.items():
+        print(f"{part:12s} " + '  '.join(f"{s} {sum(c['status'] == s for c in cs)}" for s in ('PASS', 'WARN', 'FAIL')))
+    for c in rows:
+        if c['status'] != 'PASS':
+            print(f"  [{c['status']}] {c['part']}: {c['name']} -- {c['detail']}")
+    print(f"TOTAL: {n['PASS']} passed, {n['WARN']} warnings, {n['FAIL']} failed")
+    return n['FAIL']
 
 
 def H2(lam):
@@ -172,10 +211,49 @@ def part_validate():
             worst = max(worst, np.abs(M - M.conj().T).max(), max(0, np.abs(np.linalg.eigvalsh(M)).max() - 1))
     res['M1_violation'] = worst
     print(f'M1 hermitian and |mu| <= 1: worst violation {worst:.1e}')
+    check('validate', 'exact diagonalisation equals correlation-matrix entropy', res['ed_max_diff'] < 1e-10, f"max diff {res['ed_max_diff']:.1e}")
+    check('validate', 'brute force equals the reduction (d = 1, 2, 3)', max(r['diff'] for r in rows) < 1e-10, f"max diff {max(r['diff'] for r in rows):.1e}")
+    check('validate', 'infinite lattice equals a large torus', max(r['diff'] for r in inf_rows) < 1e-10, f"max diff {max(r['diff'] for r in inf_rows):.1e}")
+    check('validate', 'M1 is Hermitian with |mu| <= 1', worst < 1e-10, f'worst violation {worst:.1e}')
     save('validate', res)
 
 
 # =============================================================== part: growth
+# ---------------------------------------------------------------- helpers for the growth part
+def adjacency_torus(d, L):
+    """Adjacency matrix of the d-dimensional periodic cubic lattice with L^d sites (sparse). Coordinates are not used afterwards."""
+    n = L ** d; idx = np.arange(n).reshape((L,) * d); rows, cols = [], []
+    for a in range(d):
+        nb = np.roll(idx, -1, axis=a); rows += [idx.ravel(), nb.ravel()]; cols += [nb.ravel(), idx.ravel()]
+    return sp.csr_matrix((np.ones(2 * n * d), (np.concatenate(rows), np.concatenate(cols))), shape=(n, n))
+
+
+def graph_ball_dimension(A, radii):
+    """Growth dimension of a graph from its adjacency matrix alone: |B(r)| = a r^D (1 + b/r) (the 1/r term is the leading finite-r correction of a lattice ball)."""
+    dist = shortest_path(A, indices=0, unweighted=True)
+    N = np.array([np.sum(dist <= r) for r in radii], float); r = np.array(radii, float)
+    D0 = float(np.polyfit(np.log(r), np.log(N), 1)[0])
+    popt, _ = curve_fit(lambda x, a, D, b: a * x ** D * (1 + b / x), r, N, p0=[N[-1] / r[-1] ** D0, D0, 0.5], maxfev=20000)
+    return float(popt[1]), D0, N.tolist()
+
+
+def scaling_function(x):
+    """Limit of S / (l^d ln2) as d -> infinity at fixed l, with x = d t^2 / l.  The eigenvalues of the d-dimensional M1 are d-fold products of the l one-dimensional ones,
+    mu_i = +-(1 - O(t^2)) with sum_i (1 - |mu_i|) = 4 t^2 (from Tr M1^2 = l - 8 t^2), so by the law of large numbers every product has the same magnitude exp(-4 x)."""
+    return H2(0.5 * (1 + np.exp(-4 * x))) / LN2
+
+
+def saturation_time(ell, d, frac=0.99):
+    lo, hi = 1e-3, 4.0
+    for _ in range(40):
+        mid = 0.5 * (lo + hi)
+        if box_entropy([ell] * d, mid) / (ell ** d * LN2) < frac:
+            lo = mid
+        else:
+            hi = mid
+    return hi
+
+
 def part_growth():
     out = dict(fits=[], boxes=[], dims=[], estimator=[])
     a_exp = 8 / math.pi
@@ -198,37 +276,76 @@ def part_growth():
             out['fits'].append(row)
             print(f"d = {d}, l = {ell}: boundary speed a = {a_fit:.4f} (8/pi = {a_exp:.4f}); entropy per unit boundary area per unit time = {row['coeff']:.4f} (4 ln2/pi = {row['coeff_expected']:.4f}); "
                   f"curve vs quasiparticle max deviation {dev:.3f}; S(t = 4l)/(l^d ln2) = {row['S_late_over_vol_ln2']:.4f}")
-    # (2) boxes in d = 3: growth follows the total boundary area
-    for ells in [(8, 12, 16), (6, 6, 24), (4, 16, 20), (10, 10, 10)]:
+    # (2) boxes in d = 3: early growth follows the total boundary area.
+    # The rate is measured INSIDE the linear window t_lo <= t <= t_hi, with t_hi = 0.6 t_sat and t_sat = l_min / 4 the time at which the
+    # shortest side saturates (afterwards the rate must drop, so a comparison there tests nothing).  The prediction is the quasiparticle rate
+    # on the same window; its t -> 0 limit is the area law (4 ln2 / pi) A, and the factor by which it falls short of that, because the
+    # remaining volume l_a - 8t/pi shrinks, is reported as `shrink`.
+    for ells in [(16, 16, 16), (12, 16, 24), (12, 12, 32), (14, 20, 24)]:
+        t_sat = min(ells) / 4.0
+        t_lo, t_hi = max(1.0, 0.25 * t_sat), 0.6 * t_sat
         A = 2 * (ells[0] * ells[1] + ells[1] * ells[2] + ells[0] * ells[2])
-        t = 2.0
-        S = box_entropy(list(ells), t)
-        Sqp = qp_box_entropy(list(ells), t)
-        # early rate from the exact curve: slope between t = 1.5 and 2.5
-        rate = (box_entropy(list(ells), 2.5) - box_entropy(list(ells), 1.5)) / 1.0
-        rate_pred = 4 * LN2 / math.pi * A
-        out['boxes'].append(dict(ells=list(ells), area=A, S_t2=S, S_qp_t2=Sqp, rate=rate, rate_pred=rate_pred, rate_over_pred=rate / rate_pred))
-        print(f"box {ells}: boundary area {A}; exact rate dS/dt at t = 2: {rate:.3f}; (4 ln2/pi) x area = {rate_pred:.3f}; ratio {rate / rate_pred:.3f}")
-    # (3) infinite dimension: d up to 8 with small boxes
-    for d in [1, 2, 3, 4, 5, 6, 7, 8]:
-        ell = 4 if d <= 6 else 3
-        ts = np.linspace(0.0, ell / 4.0, 15)
-        S = np.array([box_entropy([ell] * d, t) for t in ts])
-        win = ts >= 0.2
-        fit = least_squares(lambda p: (ell ** d - np.maximum(ell - p[0] * ts[win], 0) ** d) * LN2 - S[win], [2.5])
-        S_late = box_entropy([ell] * d, 40.0)
-        out['dims'].append(dict(d=d, ell=ell, a_fit=float(fit.x[0]), S_late_over_vol_ln2=S_late / (ell ** d * LN2), n_eig=ell ** d))
-        print(f"d = {d}, l = {ell} ({ell ** d} eigenvalue products): boundary speed a = {fit.x[0]:.4f}; S(t = 40)/(l^d ln2) = {S_late / (ell ** d * LN2):.5f}")
-    # (4) dimension estimator from the growth: at fixed t, S ~ l^(d-1)
-    for d, ells in [(1, [16, 32, 64, 128]), (2, [16, 32, 64, 128]), (3, [16, 32, 64, 96])]:
-        t = 3.0
-        S = np.array([box_entropy([l] * d, t) for l in ells])
-        if d == 1:
-            expo = float(np.polyfit(np.log(ells), np.log(S), 1)[0])
-        else:
-            expo = float(np.polyfit(np.log(ells), np.log(S), 1)[0])
-        out['estimator'].append(dict(d=d, ells=ells, S=S.tolist(), exponent=expo, d_estimate=expo + 1))
-        print(f"dimension estimator from growth (t = 3): d = {d}: S(l) = {np.round(S, 3).tolist()}; exponent {expo:.3f}, so d = 1 + exponent = {expo + 1:.3f}")
+        rate = (box_entropy(list(ells), t_hi) - box_entropy(list(ells), t_lo)) / (t_hi - t_lo)
+        rate_qp = (qp_box_entropy(list(ells), t_hi) - qp_box_entropy(list(ells), t_lo)) / (t_hi - t_lo)
+        rate_area = 4 * LN2 / math.pi * A
+        out['boxes'].append(dict(ells=list(ells), area=A, t_lo=t_lo, t_hi=t_hi, rate=rate, rate_qp=rate_qp, rate_area=rate_area,
+                                 ratio_qp=rate / rate_qp, shrink=rate_qp / rate_area, ratio_area=rate / rate_area))
+        print(f"box {ells}: window t = {t_lo:.2f}..{t_hi:.2f} (saturation at {t_sat:.2f}); exact rate {rate:.2f}; quasiparticle rate {rate_qp:.2f} (ratio {rate / rate_qp:.3f}); "
+              f"area law (4 ln2/pi) A = {rate_area:.2f}, quasiparticle/area-law = {rate_qp / rate_area:.3f}")
+    # (3) d -> infinity at FIXED l.  (i) The old quasiparticle fit S = ln2 [l^d - (l - a t)^d] gives an a(d) that keeps falling with d: reported, not trusted.
+    #     (ii) What does converge is the collapse of the exact curves onto scaling_function(d t^2 / l); see its docstring.
+    out['dims'], out['scaling'] = [], []
+    for ell, dmax in [(4, 10), (3, 12), (2, 16)]:
+        a_series = []
+        for d in range(1, dmax + 1):
+            ts = np.linspace(0.0, ell / 4.0, 15)
+            S = np.array([box_entropy([ell] * d, t) for t in ts]); win = ts >= 0.2
+            fit = least_squares(lambda p: (ell ** d - np.maximum(ell - p[0] * ts[win], 0) ** d) * LN2 - S[win], [2.5])
+            S_late = box_entropy([ell] * d, 40.0)
+            out['dims'].append(dict(d=d, ell=ell, a_fit=float(fit.x[0]), S_late_over_vol_ln2=S_late / (ell ** d * LN2), n_eig=ell ** d))
+            a_series.append(round(float(fit.x[0]), 3))
+        print(f"l = {ell}: quasiparticle-fit boundary speed a(d) for d = 1..{dmax}: {a_series}  (keeps decreasing with d: not a d-independent speed in this regime)")
+    for ell, ds in [(2, [2, 4, 8, 12, 16]), (3, [2, 4, 6, 8, 10, 12]), (4, [2, 4, 6, 8, 10])]:
+        devs = []
+        for d in ds:
+            ts = np.linspace(0.02, math.sqrt(2.0 * ell / d), 24)
+            ex = np.array([box_entropy([ell] * d, t) / (ell ** d * LN2) for t in ts])
+            devs.append(float(np.abs(ex - scaling_function(d * ts ** 2 / ell)).max()))
+        out['scaling'].append(dict(ell=ell, ds=ds, max_dev=devs))
+        print(f"l = {ell}: max |S/(l^d ln2) - F(d t^2/l)| over the whole growth curve, d = {ds}: {np.round(devs, 4).tolist()}")
+    x99 = brentq(lambda x: scaling_function(x) - 0.99, 1e-4, 5.0)
+    out['tsat'] = []
+    for ell, d in [(2, 8), (2, 16), (3, 12), (4, 10)]:
+        ts_exact = saturation_time(ell, d); ts_pred = math.sqrt(x99 * ell / d)
+        out['tsat'].append(dict(ell=ell, d=d, exact=ts_exact, predicted=ts_pred, rel_err=abs(ts_pred / ts_exact - 1)))
+        print(f"l = {ell}, d = {d}: time to reach 99% of the volume law: exact {ts_exact:.4f}, scaling prediction sqrt({x99:.4f} l / d) = {ts_pred:.4f} (error {abs(ts_pred / ts_exact - 1):.1%})")
+    # (4) dimension.  The graph estimator sees only an adjacency matrix; the box check is NOT independent (the box side l^d already contains d).
+    out['estimator'] = []
+    for d, L, radii, ells in [(1, 1200, [8, 16, 32, 64, 128], [32, 64, 128, 256]), (2, 200, [8, 16, 24, 40, 60], [32, 64, 128, 256]), (3, 56, [6, 10, 14, 18, 24], [24, 48, 96])]:
+        D_ball, D_plain, N = graph_ball_dimension(adjacency_torus(d, L), radii)
+        S = np.array([box_entropy([l_] * d, 1.0) for l_ in ells])
+        D_box = float(np.polyfit(np.log(ells), np.log(S), 1)[0]) + 1
+        out['estimator'].append(dict(d=d, radii=radii, ball=N, D_ball=D_ball, D_ball_plain=D_plain, ells=ells, S=S.tolist(), D_box=D_box))
+        print(f"dimension, d = {d}: graph ball growth (adjacency only) D = {D_ball:.3f} (plain log-log {D_plain:.3f}); box-entropy scaling at t = 1 (consistency check, d is an input) D = {D_box:.3f}")
+    for d in (1, 2, 3):
+        r = [f for f in out['fits'] if f['d'] == d][-1]
+        check('growth', f"cube d = {d}, l = {r['ell']}: boundary speed within 5% of 8/pi", abs(r['a_fit'] / a_exp - 1) < 0.05, f"a = {r['a_fit']:.4f} vs {a_exp:.4f}")
+    check('growth', 'cubes: late-time entropy is the volume law (> 0.98 of l^d ln2)', min(f['S_late_over_vol_ln2'] for f in out['fits']) > 0.98, f"min {min(f['S_late_over_vol_ln2'] for f in out['fits']):.4f}")
+    check('growth', 'cubes: exact curve within 6% of the quasiparticle curve', max(f['max_dev_curve'] for f in out['fits']) < 0.06, f"max {max(f['max_dev_curve'] for f in out['fits']):.3f}")
+    for b in out['boxes']:
+        check('growth', f"box {tuple(b['ells'])}: early rate within 10% of the quasiparticle rate", abs(b['ratio_qp'] - 1) < 0.10, f"ratio {b['ratio_qp']:.3f}, window t = {b['t_lo']:.2f}..{b['t_hi']:.2f}")
+    check('growth', 'boxes: rate ordering follows boundary area', [b['ells'] for b in sorted(out['boxes'], key=lambda b: b['rate'])] == [b['ells'] for b in sorted(out['boxes'], key=lambda b: b['rate_qp'])], 'ordering by exact rate equals ordering by quasiparticle rate')
+    check('growth', 'fixed-l boxes (d up to 16) reach the volume law at t = 40 (> 0.98)', min(r_['S_late_over_vol_ln2'] for r_ in out['dims']) > 0.98, f"min {min(r_['S_late_over_vol_ln2'] for r_ in out['dims']):.5f}")
+    for s_, tol in zip(out['scaling'], [1e-3, 0.02, 0.04]):
+        mono = all(b <= a + 1e-12 for a, b in zip(s_['max_dev'], s_['max_dev'][1:]))
+        check('growth', f"d -> infinity, l = {s_['ell']}: exact curves collapse onto F(d t^2 / l) (deviation falls with d and ends below {tol})", mono and s_['max_dev'][-1] < tol,
+              f"max deviation {s_['max_dev'][0]:.4f} at d = {s_['ds'][0]} -> {s_['max_dev'][-1]:.4f} at d = {s_['ds'][-1]}")
+    ts2 = [r_ for r_ in out['tsat'] if r_['ell'] == 2]
+    check('growth', 'd -> infinity: saturation time follows sqrt(x99 l / d) (l = 2: error < 1% at d = 16 and smaller than at d = 8)', ts2[1]['rel_err'] < 0.01 and ts2[1]['rel_err'] < ts2[0]['rel_err'],
+          f"error {ts2[0]['rel_err']:.2%} (d = 8) -> {ts2[1]['rel_err']:.2%} (d = 16)")
+    for e in out['estimator']:
+        check('growth', f"dimension from the graph alone (ball growth) returns d = {e['d']} within 0.1", abs(e['D_ball'] - e['d']) < 0.1, f"D = {e['D_ball']:.3f}")
+        check('growth', f"box-entropy scaling S ~ l^(d-1) at t = 1 returns d = {e['d']} within 0.1 (consistency check, not independent)", abs(e['D_box'] - e['d']) < 0.1, f"D = {e['D_box']:.3f}")
     save('growth', out)
 
 
@@ -259,14 +376,13 @@ def dirac_front_amplitude(d, L, t):
     return np.sqrt(amp2)                                                    # indexed by r mod L (FFT order); phases from the half-step shift drop out in |.|
 
 
-def ray_peak(amp, direction, L, smax):
-    """Position (in lattice-spacing units, Euclidean) of the amplitude maximum along the lattice ray s * direction."""
-    best = (0.0, 0.0)
-    for s in range(1, smax + 1):
-        idx = tuple((s * np.array(direction)) % L)
-        if amp[idx] > best[1]:
-            best = (s * np.linalg.norm(direction), amp[idx])
-    return best[0]
+def ray_front(amp, direction, rmax, frac=3e-3):
+    """Outermost radius (lattice units, Euclidean) along the continuous ray n = direction/|direction| where the amplitude exceeds `frac` of its maximum on that ray.
+    The amplitude is interpolated on the periodic lattice; the radial MAXIMUM is not used, since it sits inside the front."""
+    n = np.array(direction, float); n /= np.linalg.norm(n)
+    rs = np.linspace(0.5, rmax, int(8 * rmax))
+    vals = map_coordinates(amp, rs[None, :] * n[:, None], order=1, mode='grid-wrap')
+    return float(rs[np.nonzero(vals > frac * vals.max())[0][-1]])
 
 
 def part_cones():
@@ -276,23 +392,25 @@ def part_cones():
     dirs = {2: {'axis (1,0)': (1, 0), '(3,1)': (3, 1), '(2,1)': (2, 1), 'diagonal (1,1)': (1, 1)},
             3: {'axis (1,0,0)': (1, 0, 0), 'face diagonal (1,1,0)': (1, 1, 0), 'body diagonal (1,1,1)': (1, 1, 1)}}
     for d in [2, 3]:
-        L_dirac = 400 if d == 2 else 96
+        L_dirac = 400 if d == 2 else 128
         for name, dr in dirs[d].items():
             R_hop, R_dir = [], []
             for t in times:
                 smax = int(3 * t)
-                amps = [np.prod([abs(jv(s * c, 2 * t)) for c in dr]) for s in range(1, smax + 1)]
-                R_hop.append((1 + int(np.argmax(amps))) * np.linalg.norm(dr))
-            out.append(dict(model='hopping', d=d, direction=name, R=R_hop))
+                amps = np.array([np.prod([abs(jv(s * c, 2 * t)) for c in dr]) for s in range(1, smax + 1)])
+                R_hop.append((1 + int(np.nonzero(amps > 3e-3 * amps.max())[0][-1])) * np.linalg.norm(dr))      # same threshold front as for the Dirac cone
+            out.append(dict(model='hopping', d=d, direction=name, R=R_hop, predicted=float(2 * np.linalg.norm(dr) / max(dr))))     # exact cone: L-infinity ball |x_a| <= 2 t
         for t in times:
             pass
         amps_by_t = {t: dirac_front_amplitude(d, L_dirac, t) for t in times}
         for name, dr in dirs[d].items():
-            R_dir = [ray_peak(amps_by_t[t], dr, L_dirac, int(1.2 * t)) for t in times]
+            R_dir = [ray_front(amps_by_t[t], dr, 2.6 * t) for t in times]
             out.append(dict(model='dirac', d=d, direction=name, R=R_dir))
     # fit speeds
+    # front position R(t) = v t + c t^(1/3): the Airy edge of a dispersive front (a plain straight-line fit over a short time range is biased by the t^(1/3) term)
+    tt = np.array(times, float); X = np.stack([tt, tt ** (1.0 / 3.0)], axis=1)
     for r in out:
-        r['speed'] = float(np.polyfit(times, r['R'], 1)[0])
+        r['speed'] = float(np.linalg.lstsq(X, np.array(r['R']), rcond=None)[0][0])
     save('cones', out)
     for d in [2, 3]:
         for model in ['hopping', 'dirac']:
@@ -300,6 +418,14 @@ def part_cones():
             sp = {r['direction']: r['speed'] for r in rows}
             ratio = max(sp.values()) / min(sp.values())
             print(f"d = {d}, {model}: front speeds " + ', '.join(f"{k}: {v:.3f}" for k, v in sp.items()) + f"; anisotropy max/min = {ratio:.3f}")
+            if model == 'hopping':
+                dev = max(abs(r['speed'] / r['predicted'] - 1) for r in rows)
+                check('cones', f'hopping d = {d}: front speed along every ray equals the L-infinity cone 2 |c| / max|c_a| (within 6%)', dev < 0.06,
+                      'max deviation {:.1%}; '.format(dev) + ', '.join(f"{r['direction']}: {r['speed']:.3f} vs {r['predicted']:.3f}" for r in rows))
+            else:
+                mean_v = float(np.mean(list(sp.values())))
+                check('cones', f'dirac d = {d}: cone is isotropic (max/min < 1.15)', ratio < 1.15, f'anisotropy {ratio:.3f}')
+                check('cones', f'dirac d = {d}: front speed is the maximal group velocity 2 (within 10%)', abs(mean_v / 2 - 1) < 0.10, f'mean speed {mean_v:.3f} (fit R = v t + c t^(1/3))')
 
 
 # =============================================================== part: ground
@@ -377,13 +503,20 @@ def part_ground():
     r2 = float(np.corrcoef(np.log(ells), per_len)[0, 1] ** 2)
     out['fermi_sea'] = dict(ells=ells, S=S, S_per_len=per_len, slope_vs_log=float(p[0]), r2=r2)
     print(f"2D Fermi sea (half filling): S/l = {np.round(per_len, 4).tolist()} grows like ln l with slope {p[0]:.4f} (R2 {r2:.4f}); Dirac vacuum S/l is constant")
+    for r_ in out['dirac_massive']:
+        if r_['d'] == 1:
+            check('ground', 'massive Dirac d = 1: area law (entropy saturates)', abs(r_['S'][-1] - r_['S'][-2]) / r_['S'][-1] < 1e-3, f"last two values {r_['S'][-2]:.5f}, {r_['S'][-1]:.5f}")
+        else:
+            check('ground', f"massive Dirac d = {r_['d']}: S linear in l^(d-1) (R^2 > 0.999)", r_['r2_area'] > 0.999, f"R2 = {r_['r2_area']:.6f}")
+    check('ground', 'massless Dirac chain: central charge c = 2 within 2%', abs(out['dirac_massless_1d']['c_fit'] / 2 - 1) < 0.02, f"c = {out['dirac_massless_1d']['c_fit']:.4f}")
+    check('ground', '2D Fermi sea: S/l grows like ln l (slope > 0, R^2 > 0.99)', out['fermi_sea']['slope_vs_log'] > 0 and out['fermi_sea']['r2'] > 0.99, f"slope {out['fermi_sea']['slope_vs_log']:.4f}, R2 {out['fermi_sea']['r2']:.4f}")
     save('ground', out)
 
 
 # =============================================================== part: infinity
 def part_infinity():
     out = dict(relaxation=[], deficit=[], onset=[], volume=[])
-    # (1) infinite time: staggered density relaxes as J_0(4t)^d; entropy deficit decays as t^(-d/2)
+    # (1) infinite time: staggered density relaxes as J_0(4t)^d; entropy deficit decays as t^(-d) (it is quadratic in the t^(-d/2) amplitude)
     ts = np.array([100.0, 200.0, 400.0, 800.0, 1600.0])
     for d in [1, 2, 3]:
         env = np.array([np.max(np.abs(jv(0, 4 * np.linspace(t, 1.2 * t, 4001))) ** d) for t in ts])
@@ -391,7 +524,7 @@ def part_infinity():
         dfc = np.array([box_deficit([8] * d, t) for t in ts])
         p_def = float(np.polyfit(np.log(ts), np.log(dfc), 1)[0])
         out['relaxation'].append(dict(d=d, envelope_exponent=p_env, deficit_exponent=p_def, deficit=dfc.tolist()))
-        print(f"d = {d}: staggered-density envelope decays as t^{p_env:.3f} (predicted -d/2 = {-d / 2}); entropy deficit of an 8^{d} block decays as t^{p_def:.3f} (predicted {-d / 2})")
+        print(f"d = {d}: staggered-density envelope decays as t^{p_env:.3f} (predicted -d/2 = {-d / 2}); entropy deficit of an 8^{d} block decays as t^{p_def:.3f} (predicted -d = {-d})")
     # (2) infinite volume: when does a finite torus differ from the infinite lattice?
     for L in [40, 80, 160]:
         ell = 8
@@ -414,26 +547,67 @@ def part_infinity():
         expo = float(np.polyfit(np.log([8, 16, 32]), np.log(sizes), 1)[0])
         out['volume'].append(dict(d=d, sizes=sizes, exponent=expo))
         print(f"d = {d}: number of sites correlated with the origin at t = 8, 16, 32: {sizes}; growth exponent {expo:.3f} (predicted d = {d})")
+    for r_ in out['relaxation']:
+        check('infinity', f"d = {r_['d']}: density envelope decays as t^(-d/2)", abs(r_['envelope_exponent'] + r_['d'] / 2) < 0.02, f"exponent {r_['envelope_exponent']:.3f}")
+        check('infinity', f"d = {r_['d']}: entropy deficit decays as t^(-d)", abs(r_['deficit_exponent'] + r_['d']) < 0.02, f"exponent {r_['deficit_exponent']:.3f}")
+    for r_ in out['onset']:
+        check('infinity', f"torus L = {r_['L']}: deviation from the infinite lattice starts no later than the light-cone time",
+              r_['t_onset'] is not None and 0 < r_['t_onset'] <= r_['predicted'], f"onset {r_['t_onset']} vs light-cone time {r_['predicted']} (1e-8 threshold picks up the exponentially small tail, so it is earlier)")
+    for r_ in out['volume']:
+        check('infinity', f"d = {r_['d']}: correlated volume grows as t^d (within 0.15)", abs(r_['exponent'] - r_['d']) < 0.15, f"exponent {r_['exponent']:.3f}")
     save('infinity', out)
 
 
 # =============================================================== part: modular
+def entanglement_hamiltonian_interval(ell, dps=60):
+    """K = log((1 - C)/C) for an interval of ell sites of the half-filled infinite chain, C_ij = sin(pi (i-j)/2) / (pi (i-j)).
+    Diagonalising C in double precision clips the entanglement spectrum (its eigenvalues reach 1e-30), which corrupts K.  Instead:
+    C commutes with the tridiagonal matrix T (zero diagonal, T_{i-1,i} = i (ell - i)/2; Slepian / Gruenbaum), whose eigenvectors are well conditioned;
+    the eigenvalues nu_l = <v_l|C|v_l> are then evaluated in high precision (the error is second order in the eigenvector error, ~1e-32)."""
+    import mpmath as mp
+    mp.mp.dps = dps
+    T = np.zeros((ell, ell))
+    for i in range(1, ell):
+        T[i - 1, i] = T[i, i - 1] = i * (ell - i) / 2.0
+    _, V = np.linalg.eigh(T)
+    Cm = mp.matrix(ell, ell)
+    for i in range(ell):
+        for j in range(ell):
+            Cm[i, j] = mp.mpf('0.5') if i == j else mp.sin(mp.pi * (i - j) / 2) / (mp.pi * (i - j))
+    eps = []
+    for l_ in range(ell):
+        v = mp.matrix([mp.mpf(float(x)) for x in V[:, l_]])
+        nu = (v.T * Cm * v)[0] / (v.T * v)[0]
+        eps.append(float(mp.log((1 - nu) / nu)))
+    return (V * np.array(eps)) @ V.T, np.array(eps)
+
+
 def part_modular():
-    ell = 40
-    i = np.arange(ell)
-    d = i[:, None] - i[None, :]
-    with np.errstate(all='ignore'):
-        C = np.where(d == 0, 0.5, np.sin(np.pi * d / 2) / (np.pi * d))
-    w, V = np.linalg.eigh(C)
-    w = np.clip(w, 1e-13, 1 - 1e-13)
-    K = (V * np.log((1 - w) / w)) @ V.T
-    hop = np.array([K[j, j + 1] for j in range(ell - 1)])
-    bw = np.array([math.pi * (j + 1) * (ell - (j + 1)) / ell for j in range(ell - 1)])
-    mid = slice(8, ell - 9)
-    ratio = np.abs(hop[mid]) / bw[mid]
-    res = dict(ell=ell, ratio_median=float(np.median(ratio)), ratio_min=float(ratio.min()), ratio_max=float(ratio.max()),
-               hop=hop.tolist(), bw=bw.tolist())
-    print(f"entanglement Hamiltonian of an interval of {ell} sites in the half-filled chain: |K_(i,i+1)| / [pi i (l-i)/l] in the middle: median {res['ratio_median']:.4f}, range {res['ratio_min']:.4f} to {res['ratio_max']:.4f}")
+    try:
+        import mpmath  # noqa: F401
+    except ImportError:
+        check('modular', 'mpmath available for the high-precision entanglement spectrum', False, 'install mpmath to run this part', severity='warn')
+        save('modular', dict(skipped=True)); return
+    res = dict(sizes=[])
+    for ell in [16, 24, 40]:
+        K, eps = entanglement_hamiltonian_interval(ell)
+        xs = range(ell // 4, ell - ell // 4)                                 # bond between sites x-1 and x, at distance x from the left end
+        bw = {x: math.pi * x * (ell - x) / ell for x in xs}                  # Bisognano-Wichmann: 2 pi x (l-x)/(l v) times the hopping 1, v = 2
+        nn = [abs(K[x - 1, x]) / bw[x] for x in xs]
+        slope = [abs(sum((2 * m_ + 1) * (-1) ** m_ * K[x - 1 - m_, x + m_] for m_ in range(min(x, ell - x)))) / bw[x] for x in xs]
+        c = ell // 2
+        row = dict(ell=ell, nn_median=float(np.median(nn)), nn_min=min(nn), nn_max=max(nn), slope_median=float(np.median(slope)), slope_dev=float(max(abs(s - 1) for s in slope)),
+                   k3_over_k1=float(K[c - 1, c + 2] / K[c - 1, c]), max_abs_eps=float(np.abs(eps).max()))
+        res['sizes'].append(row)
+        print(f"interval of {ell} sites (half-filled infinite chain): nearest-neighbour hop / BW: median {row['nn_median']:.4f} (range {row['nn_min']:.3f}..{row['nn_max']:.3f}); "
+              f"K_3/K_1 = {row['k3_over_k1']:.4f}; local dispersion slope at k_F / BW: median {row['slope_median']:.5f}, max deviation {row['slope_dev']:.1e}")
+        if ell == 40:
+            res['hop'] = [float(K[j, j + 1]) for j in range(ell - 1)]
+            res['bw'] = [math.pi * (j + 1) * (ell - (j + 1)) / ell for j in range(ell - 1)]
+    for r_ in res['sizes']:
+        check('modular', f"interval {r_['ell']}: local dispersion slope of the entanglement Hamiltonian equals the Bisognano-Wichmann value (within 2e-3)", r_['slope_dev'] < 2e-3, f"max deviation {r_['slope_dev']:.1e}")
+        check('modular', f"interval {r_['ell']}: nearest-neighbour hop alone is within 10% of Bisognano-Wichmann", abs(r_['nn_median'] - 1) < 0.10,
+              f"median {r_['nn_median']:.3f}; longer-range hops are small but not zero (K_3/K_1 = {r_['k3_over_k1']:.3f}), which accounts for the ~5% excess")
     save('modular', res)
 
 
@@ -586,14 +760,180 @@ def part_interacting():
         print(f"chain L = {L}, N = {N}, block {region[0]}..{region[-1]}: V = {V:.1f}  E0 = {E[0]:.6f}  S_A = {S:.6f}" + extra)
         if V == 0.0:
             out['checks']['ground_E0_diff'] = float(abs(E[0] - E_free)); out['checks']['ground_S_diff'] = float(abs(S - S_free))
+    check('interacting', 'open-chain free C agrees with the infinite-chain closed form to O(1/L)', out['checks']['open_vs_infinite_chain_C'] < 5e-3, f"{out['checks']['open_vs_infinite_chain_C']:.1e}")
+    for name, shape, region in clusters:
+        check('interacting', f'{name}: V = 0 ED equals free fermions (quench entropy)', out['checks'][name] < 1e-10, f"max |dS| = {out['checks'][name]:.1e}")
+    check('interacting', 'chain ground state: V = 0 ED equals free fermions (E0 and S)', max(out['checks']['ground_E0_diff'], out['checks']['ground_S_diff']) < 1e-10,
+          f"dE0 = {out['checks']['ground_E0_diff']:.1e}, dS = {out['checks']['ground_S_diff']:.1e}")
     save('interacting', out)
 
 
+# =============================================================== part: dynamics (larger interacting chains)
+_BASIS_CACHE = {}
+
+
+def cached_basis(L, N):
+    if (L, N) not in _BASIS_CACHE:
+        _BASIS_CACHE[(L, N)] = fixed_n_basis(L, N)
+    return _BASIS_CACHE[(L, N)]
+
+
+def quench_setup(shape, V):
+    """Neel state and t-V Hamiltonian (t = 1) on an open cluster, in the fixed-N sector."""
+    sites, bonds = cluster_bonds(shape); L = len(sites)
+    occ = [k for k, s in enumerate(sites) if sum(s) % 2 == 0]
+    basis = cached_basis(L, len(occ)); i0 = int(np.searchsorted(basis, sum(1 << k for k in occ)))
+    psi0 = np.zeros(len(basis), dtype=complex); psi0[i0] = 1.0
+    return dict(sites=sites, bonds=bonds, L=L, occ=occ, basis=basis, i0=i0, psi0=psi0, H=tv_hamiltonian(basis, bonds, 1.0, V))
+
+
+def evolve(q, T, num):
+    return expm_multiply(-1j * q['H'], q['psi0'], start=0.0, stop=T, num=num, endpoint=True)
+
+
+def free_loschmidt(L, bonds, occ, times):
+    h = np.zeros((L, L))
+    for i, j in bonds:
+        h[i, j] = h[j, i] = -1.0
+    w, V = np.linalg.eigh(h)
+    return np.array([abs(np.linalg.det(((V * np.exp(-1j * w * t)) @ V.conj().T)[np.ix_(occ, occ)])) ** 2 for t in times])
+
+
+def onset_times(series, times, thr):
+    """First time each series exceeds thr (linear interpolation between grid points); nan if never."""
+    res = []
+    for s in series:
+        idx = np.nonzero(s > thr)[0]
+        if len(idx) == 0:
+            res.append(float('nan')); continue
+        j = int(idx[0])
+        res.append(float(times[j]) if j == 0 else float(times[j - 1] + (thr - s[j - 1]) * (times[j] - times[j - 1]) / (s[j] - s[j - 1])))
+    return np.array(res)
+
+
+def front_speed(rs, onsets):
+    """Slope of distance versus onset time, and the R^2 of that straight line."""
+    ok = ~np.isnan(onsets)
+    if ok.sum() < 3:
+        return float('nan'), float('nan')
+    x, y = onsets[ok], np.array(rs, float)[ok]
+    p = np.polyfit(x, y, 1); res = y - np.polyval(p, x)
+    return float(p[0]), float(1 - np.sum(res ** 2) / np.sum((y - y.mean()) ** 2))
+
+
+def free_mi_series(L, a0, rs, times):
+    """Mutual information between the 2-site blocks (a0, a0+1) and (a0+r, a0+r+1) after a free Neel quench on an open chain of L sites."""
+    sites, bonds = cluster_bonds((L,)); occ = [k for k in range(L) if k % 2 == 0]
+    h = np.zeros((L, L))
+    for i, j in bonds:
+        h[i, j] = h[j, i] = -1.0
+    w, V = np.linalg.eigh(h); A = [a0, a0 + 1]; out = np.zeros((len(rs), len(times)))
+    ent = lambda C, reg: float(np.sum(H2(np.linalg.eigvalsh(C[np.ix_(reg, reg)]))))
+    for ti, t in enumerate(times):
+        U = (V * np.exp(-1j * w * t)) @ V.conj().T; C = U[:, occ] @ U[:, occ].conj().T; SA = ent(C, A)
+        for a, r in enumerate(rs):
+            B = [a0 + r, a0 + r + 1]; out[a, ti] = SA + ent(C, B) - ent(C, A + B)
+    return out
+
+
+def part_dynamics():
+    out = dict(rates=[], loschmidt=[], mi=[], mi_calibration=[], checks={})
+    Vs = [0.0, 0.5, 1.0, 2.0, 4.0]
+    # ---------------------------------------------------------------- (A) entanglement growth versus V and L (block of 6 sites in the middle of an open chain)
+    # Two quantities, because a single fixed window mixes them up: the EARLY rate (t = 0.4 ... 1.0, after the t^2 onset and before any V has saturated) and the PLATEAU
+    # (the largest entropy reached for t <= 3, and when).  A window that straddles the end of growth reports a spurious "rate" at strong V.
+    times = np.linspace(0.0, 3.0, 31); win = (times > 0.35) & (times < 1.05)
+    S_inf = np.array([box_entropy([6], t) for t in times])
+    rate_inf = float(np.polyfit(times[win], S_inf[win], 1)[0]); Smax_inf = float(S_inf.max())
+    out['rate_infinite'] = rate_inf; out['Smax_infinite'] = Smax_inf
+    print(f"(A) block of 6 sites. Infinite lattice: early rate (t = 0.4..1.0) {rate_inf:.4f}, plateau {Smax_inf:.4f} at t = {times[int(S_inf.argmax())]:.1f}  (long-block rate 8 ln2/pi = {8 * LN2 / math.pi:.4f})")
+    worst_free = 0.0
+    for L in (12, 16, 20):
+        reg = list(range((L - 6) // 2, (L - 6) // 2 + 6))
+        for V in Vs:
+            q = quench_setup((L,), V); psis = evolve(q, 3.0, 31)
+            S = np.array([entropy_from_M(block_matrix(p, q['basis'], reg, L)) for p in psis])
+            if V == 0.0:
+                worst_free = max(worst_free, float(np.abs(S - free_quench_entropy((L,), q['sites'], q['bonds'], q['occ'], reg, times)).max()))
+            pfit = np.polyfit(times[win], S[win], 1); res = S[win] - np.polyval(pfit, times[win])
+            r2 = float(1 - np.sum(res ** 2) / np.sum((S[win] - S[win].mean()) ** 2))
+            out['rates'].append(dict(L=L, V=V, dim=len(q['basis']), rate=float(pfit[0]), r2=r2, S_max=float(S.max()), t_max=float(times[int(S.argmax())]), S=S.tolist()))
+        rows = [r for r in out['rates'] if r['L'] == L]
+        print(f"    L = {L} (dim {len(q['basis'])}), V = {Vs}:\n        early rate  " + ', '.join(f"{r['rate']:.3f}" for r in rows) + "   (R^2 " + ', '.join(f"{r['r2']:.4f}" for r in rows) +
+              ")\n        plateau     " + ', '.join(f"{r['S_max']:.3f}" for r in rows) + "\n        reached at  " + ', '.join(f"t = {r['t_max']:.1f}" + ('*' if r['t_max'] > 2.95 else '') for r in rows) + "   (* still rising at t = 3: only a lower bound on the plateau)")
+    rt = {(r['L'], r['V']): r for r in out['rates']}
+    print("    L = 20, relative to V = 0: early rate " + ', '.join(f"{rt[(20, V)]['rate'] / rt[(20, 0.0)]['rate']:.3f}" for V in Vs) + "; plateau " + ', '.join(f"{rt[(20, V)]['S_max'] / rt[(20, 0.0)]['S_max']:.3f}" for V in Vs))
+    # ---------------------------------------------------------------- (B) Loschmidt echo R(t) = |<Neel|exp(-iHt)|Neel>|^2 and its recurrences
+    tl = np.linspace(0.0, 12.0, 49); lam_by = {}; rec_by = {}; worst_det = 0.0
+    for L in (12, 14, 16):
+        for V in (0.0, 1.0, 2.0, 4.0):
+            q = quench_setup((L,), V); psis = evolve(q, 12.0, 49); R = np.abs(psis[:, q['i0']]) ** 2
+            if V == 0.0:
+                worst_det = max(worst_det, float(np.abs(R - free_loschmidt(L, q['bonds'], q['occ'], tl)).max()))
+            imin = next(i for i in range(1, len(R) - 1) if R[i] < R[i - 1] and R[i] <= R[i + 1]); ipk = imin + int(np.argmax(R[imin:]))
+            lam = float(-math.log(R[4]) / L); lam_by[(L, V)] = lam; rec_by[(L, V)] = float(R[ipk])
+            out['loschmidt'].append(dict(L=L, V=V, lambda_t1=lam, t_first_min=float(tl[imin]), R_first_min=float(R[imin]), recurrence=float(R[ipk]), t_recurrence=float(tl[ipk])))
+        print(f"(B) L = {L}: rate function lambda(t = 1) = -ln R / L for V = 0, 1, 2, 4: " + ', '.join(f"{lam_by[(L, V)]:.4f}" for V in (0.0, 1.0, 2.0, 4.0)) +
+              "; largest recurrence of R within t <= 12: " + ', '.join(f"{rec_by[(L, V)]:.4f}" for V in (0.0, 1.0, 2.0, 4.0)))
+    # ---------------------------------------------------------------- (C) mutual-information fronts
+    # calibration of the estimator on a long free chain (the onset-threshold slope is biased high and only slowly approaches the quasiparticle value 4)
+    tc = np.linspace(0.0, 13.0, 131); cal = []
+    for rs_c in ([4, 5, 6, 7, 8], [8, 12, 16, 20, 24], [24, 36, 48]):
+        sp_, _ = front_speed(rs_c, onset_times(free_mi_series(160, 60, rs_c, tc), tc, 1e-3))
+        cal.append(dict(rs=rs_c, speed=sp_))
+    out['mi_calibration'] = cal
+    print("(C) calibration on a free chain of 160 sites (onset threshold 1e-3): front speed from r = " + '; '.join(f"{c['rs'][0]}..{c['rs'][-1]}: {c['speed']:.3f}" for c in cal) + "  (free quasiparticle value: 4)")
+    L = 18; A = [3, 4]; rs = list(range(2, 9)); tm = np.linspace(0.0, 2.6, 27); speeds = {}; worst_mi = 0.0
+    for V in (0.0, 1.0, 2.0, 4.0):
+        q = quench_setup((L,), V); psis = evolve(q, 2.6, 27)
+        SA = np.array([entropy_from_M(block_matrix(p, q['basis'], A, L)) for p in psis]); MI = np.zeros((len(rs), len(tm)))
+        for a, r in enumerate(rs):
+            B = [3 + r, 4 + r]
+            SB = np.array([entropy_from_M(block_matrix(p, q['basis'], B, L)) for p in psis])
+            SAB = np.array([entropy_from_M(block_matrix(p, q['basis'], A + B, L)) for p in psis])
+            MI[a] = SA + SB - SAB
+            if V == 0.0:
+                f = [free_quench_entropy((L,), q['sites'], q['bonds'], q['occ'], reg, tm) for reg in (A, B, A + B)]
+                worst_mi = max(worst_mi, float(np.abs(MI[a] - (f[0] + f[1] - f[2])).max()))
+        row = dict(V=V, rs=rs)
+        for thr in (1e-3, 1e-4):
+            on = onset_times(MI, tm, thr); v, r2 = front_speed(rs[2:], on[2:])                  # r = 4..8: short distances have no clean onset
+            row[f'onsets_{thr:g}'] = on.tolist(); row[f'speed_{thr:g}'] = v; row[f'r2_{thr:g}'] = r2
+            row[f'monotone_{thr:g}'] = bool(np.all(np.diff(on[2:]) > 0))
+        out['mi'].append(row); speeds[V] = row
+    for thr in (1e-3, 1e-4):
+        print(f"    interacting chain, L = {L}, 2-site blocks, r = 4..8, threshold {thr:g}: front speed for V = 0, 1, 2, 4: " + ', '.join(f"{speeds[V][f'speed_{thr:g}']:.3f}" for V in speeds) +
+              "   ratio to V = 0: " + ', '.join(f"{speeds[V][f'speed_{thr:g}'] / speeds[0.0][f'speed_{thr:g}']:.3f}" for V in speeds))
+    # ---------------------------------------------------------------- checks
+    check('dynamics', 'growth: V = 0 ED equals free fermions on the same chain (L = 12, 16, 20, t <= 3)', worst_free < 1e-9, f'max |dS| = {worst_free:.1e}')
+    check('dynamics', 'growth: V = 0, L = 20 reproduces the infinite-lattice early rate (0.5%) and plateau (1%)',
+          abs(rt[(20, 0.0)]['rate'] / rate_inf - 1) < 0.005 and abs(rt[(20, 0.0)]['S_max'] / Smax_inf - 1) < 0.01,
+          f"rate {rt[(20, 0.0)]['rate']:.4f} vs {rate_inf:.4f}; plateau {rt[(20, 0.0)]['S_max']:.4f} vs {Smax_inf:.4f}")
+    dev_r = max(abs(rt[(20, V)]['rate'] / rt[(16, V)]['rate'] - 1) for V in Vs); dev_s = max(abs(rt[(20, V)]['S_max'] / rt[(16, V)]['S_max'] - 1) for V in Vs)
+    check('dynamics', 'growth: the early rate is finite-size converged (L = 16 and L = 20 agree within 1% for every V)', dev_r < 0.01,
+          f'max difference {dev_r:.2%}. The plateau is NOT converged to that level: it differs by up to {dev_s:.1%} between L = 16 and 20 (edge reflections from t ~ 2.5 at L = 16), so quote it to ~5%')
+    r2min = min(rt[(20, V)]['r2'] for V in Vs)
+    check('dynamics', 'growth: the early window is linear for every V (R^2 > 0.98, L = 20)', r2min > 0.98, f'min R^2 {r2min:.4f}')
+    pl = [rt[(20, V)]['S_max'] for V in Vs]
+    check('dynamics', 'growth: the largest entropy reached by t = 3 falls monotonically with V (L = 20; a lower bound on the plateau for V <= 1, which are still rising)', all(x >= y for x, y in zip(pl, pl[1:])), ', '.join(f'{x:.3f}' for x in pl))
+    check('dynamics', 'Loschmidt: V = 0 ED equals the free determinant', worst_det < 1e-10, f'max |dR| = {worst_det:.1e}')
+    lam0 = [lam_by[(L_, 0.0)] for L_ in (12, 14, 16)]
+    check('dynamics', 'Loschmidt: free rate function lambda(t = 1) is extensive (spread over L = 12, 14, 16 below 8%)', (max(lam0) - min(lam0)) / np.mean(lam0) < 0.08, f"spread {(max(lam0) - min(lam0)) / np.mean(lam0):.1%}")
+    check('dynamics', 'Loschmidt: interactions slow the decay (lambda(t = 1) decreases with V for every L)', all(lam_by[(L_, 0.0)] > lam_by[(L_, 1.0)] > lam_by[(L_, 2.0)] > lam_by[(L_, 4.0)] for L_ in (12, 14, 16)), 'monotone in V')
+    check('dynamics', 'Loschmidt: the largest recurrence within t <= 12 shrinks with L for every V', all(rec_by[(12, V)] > rec_by[(14, V)] > rec_by[(16, V)] for V in (0.0, 1.0, 2.0, 4.0)), 'L = 12 > 14 > 16')
+    check('dynamics', 'mutual information: V = 0 ED equals free fermions', worst_mi < 1e-9, f'max |dMI| = {worst_mi:.1e}')
+    check('dynamics', 'mutual information: free-chain front-speed estimator converges toward 4 as r grows (decreasing, last within 6%)',
+          cal[0]['speed'] > cal[1]['speed'] > cal[2]['speed'] and abs(cal[2]['speed'] / 4 - 1) < 0.06, ', '.join(f"{c['speed']:.3f}" for c in cal))
+    check('dynamics', 'mutual information: a causal cone exists at every V (onset time increases with r, linear R^2 > 0.99 for r = 4..8)',
+          all(speeds[V]['monotone_0.001'] and speeds[V]['r2_0.001'] > 0.99 for V in speeds), 'R^2 ' + ', '.join(f"{speeds[V]['r2_0.001']:.4f}" for V in speeds))
+    save('dynamics', out)
+
+
 def part_report():
-    d = {k: load(k) for k in ['validate', 'growth', 'cones', 'ground', 'infinity', 'modular', 'interacting'] if os.path.exists(os.path.join(OUT, k + '.json'))}
-    for r in d['modular'].values() if False else []:
-        pass
-    d['modular'].pop('hop', None); d['modular'].pop('bw', None)
+    d = {k: load(k) for k in ['validate', 'growth', 'cones', 'ground', 'infinity', 'modular', 'interacting', 'dynamics'] if os.path.exists(os.path.join(OUT, k + '.json'))}
+    d.get('modular', {}).pop('hop', None); d.get('modular', {}).pop('bw', None)
+    if os.path.exists(os.path.join(OUT, 'checks.json')):
+        d['checks'] = load('checks')
     with open(os.path.join(OUT, 'spacetime3d_results.json'), 'w') as f:
         json.dump(d, f, indent=1, default=float)
     print('combined results written')
@@ -601,7 +941,11 @@ def part_report():
 
 if __name__ == '__main__':
     ap = argparse.ArgumentParser()
-    ap.add_argument('--part', nargs='+', default=['validate', 'growth', 'cones', 'ground', 'infinity', 'modular', 'interacting', 'report'])
+    ap.add_argument('--part', nargs='+', default=['validate', 'growth', 'cones', 'ground', 'infinity', 'modular', 'interacting', 'dynamics', 'report'])
     a = ap.parse_args()
+    if os.path.exists(os.path.join(OUT, 'checks.json')) and a.part == ap.get_default('part'):
+        os.remove(os.path.join(OUT, 'checks.json'))     # a full run starts a fresh record
     for p in a.part:
-        t = time.time(); print(f'=== {p} ==='); globals()['part_' + p](); print(f'({time.time() - t:.0f} s)')
+        t = time.time(); print(f'=== {p} ==='); globals()['part_' + p](); save_checks(p); print(f'({time.time() - t:.0f} s)')
+    import sys
+    sys.exit(1 if summary() else 0)

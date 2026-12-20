@@ -1,0 +1,213 @@
+cd /home/squire/w && cp spacetime3d_experiment.py spacetime3d_experiment_v3.py && cat > patch6.py <<'PYEOF'
+src = open('spacetime3d_experiment.py').read()
+def rep(old, new):
+    global src
+    assert src.count(old) == 1, ('missing/not unique', src.count(old), old[:70])
+    src = src.replace(old, new, 1)
+
+rep("  report     combine the saved results\n",
+    "  dynamics   interacting quench dynamics on larger chains (Lanczos / sparse ED up to L = 20): entanglement growth rate versus V and L, Loschmidt echo and\n"
+    "             recurrences, mutual-information fronts (with a free-fermion calibration of the front estimator)\n  report     combine the saved results\n")
+rep("--part validate growth cones ground infinity modular interacting report", "--part validate growth cones ground infinity modular interacting dynamics report")
+rep("default=['validate', 'growth', 'cones', 'ground', 'infinity', 'modular', 'interacting', 'report']", "default=['validate', 'growth', 'cones', 'ground', 'infinity', 'modular', 'interacting', 'dynamics', 'report']")
+rep("['validate', 'growth', 'cones', 'ground', 'infinity', 'modular', 'interacting'] if os.path.exists", "['validate', 'growth', 'cones', 'ground', 'infinity', 'modular', 'interacting', 'dynamics'] if os.path.exists")
+
+new = r'''# =============================================================== part: dynamics (larger interacting chains)
+_BASIS_CACHE = {}
+
+
+def cached_basis(L, N):
+    if (L, N) not in _BASIS_CACHE:
+        _BASIS_CACHE[(L, N)] = fixed_n_basis(L, N)
+    return _BASIS_CACHE[(L, N)]
+
+
+def quench_setup(shape, V):
+    """Neel state and t-V Hamiltonian (t = 1) on an open cluster, in the fixed-N sector."""
+    sites, bonds = cluster_bonds(shape); L = len(sites)
+    occ = [k for k, s in enumerate(sites) if sum(s) % 2 == 0]
+    basis = cached_basis(L, len(occ)); i0 = int(np.searchsorted(basis, sum(1 << k for k in occ)))
+    psi0 = np.zeros(len(basis), dtype=complex); psi0[i0] = 1.0
+    return dict(sites=sites, bonds=bonds, L=L, occ=occ, basis=basis, i0=i0, psi0=psi0, H=tv_hamiltonian(basis, bonds, 1.0, V))
+
+
+def evolve(q, T, num):
+    return expm_multiply(-1j * q['H'], q['psi0'], start=0.0, stop=T, num=num, endpoint=True)
+
+
+def free_loschmidt(L, bonds, occ, times):
+    h = np.zeros((L, L))
+    for i, j in bonds:
+        h[i, j] = h[j, i] = -1.0
+    w, V = np.linalg.eigh(h)
+    return np.array([abs(np.linalg.det(((V * np.exp(-1j * w * t)) @ V.conj().T)[np.ix_(occ, occ)])) ** 2 for t in times])
+
+
+def onset_times(series, times, thr):
+    """First time each series exceeds thr (linear interpolation between grid points); nan if never."""
+    res = []
+    for s in series:
+        idx = np.nonzero(s > thr)[0]
+        if len(idx) == 0:
+            res.append(float('nan')); continue
+        j = int(idx[0])
+        res.append(float(times[j]) if j == 0 else float(times[j - 1] + (thr - s[j - 1]) * (times[j] - times[j - 1]) / (s[j] - s[j - 1])))
+    return np.array(res)
+
+
+def front_speed(rs, onsets):
+    """Slope of distance versus onset time, and the R^2 of that straight line."""
+    ok = ~np.isnan(onsets)
+    if ok.sum() < 3:
+        return float('nan'), float('nan')
+    x, y = onsets[ok], np.array(rs, float)[ok]
+    p = np.polyfit(x, y, 1); res = y - np.polyval(p, x)
+    return float(p[0]), float(1 - np.sum(res ** 2) / np.sum((y - y.mean()) ** 2))
+
+
+def free_mi_series(L, a0, rs, times):
+    """Mutual information between the 2-site blocks (a0, a0+1) and (a0+r, a0+r+1) after a free Neel quench on an open chain of L sites."""
+    sites, bonds = cluster_bonds((L,)); occ = [k for k in range(L) if k % 2 == 0]
+    h = np.zeros((L, L))
+    for i, j in bonds:
+        h[i, j] = h[j, i] = -1.0
+    w, V = np.linalg.eigh(h); A = [a0, a0 + 1]; out = np.zeros((len(rs), len(times)))
+    ent = lambda C, reg: float(np.sum(H2(np.linalg.eigvalsh(C[np.ix_(reg, reg)]))))
+    for ti, t in enumerate(times):
+        U = (V * np.exp(-1j * w * t)) @ V.conj().T; C = U[:, occ] @ U[:, occ].conj().T; SA = ent(C, A)
+        for a, r in enumerate(rs):
+            B = [a0 + r, a0 + r + 1]; out[a, ti] = SA + ent(C, B) - ent(C, A + B)
+    return out
+
+
+def part_dynamics():
+    out = dict(rates=[], loschmidt=[], mi=[], mi_calibration=[], checks={})
+    Vs = [0.0, 0.5, 1.0, 2.0, 4.0]
+    # ---------------------------------------------------------------- (A) entanglement growth rate versus V and L (block of 6 sites in the middle of an open chain)
+    times = np.linspace(0.0, 2.4, 13); win = (times > 0.55) & (times < 1.65)           # t = 0.6 ... 1.6: after the t^2 onset, before saturation (~2.4) and before edge reflections
+    rate_inf = float(np.polyfit(times[win], [box_entropy([6], t) for t in times[win]], 1)[0])
+    out['rate_infinite'] = rate_inf
+    print(f"(A) block of 6 sites, window t = 0.6..1.6: infinite-lattice rate {rate_inf:.4f} (the long-block / long-time value is 8 ln2 / pi = {8 * LN2 / math.pi:.4f})")
+    worst_free = 0.0
+    for L in (12, 16, 20):
+        reg = list(range((L - 6) // 2, (L - 6) // 2 + 6))
+        for V in Vs:
+            q = quench_setup((L,), V); psis = evolve(q, 2.4, 13)
+            S = np.array([entropy_from_M(block_matrix(p, q['basis'], reg, L)) for p in psis])
+            if V == 0.0:
+                worst_free = max(worst_free, float(np.abs(S - free_quench_entropy((L,), q['sites'], q['bonds'], q['occ'], reg, times)).max()))
+            pfit = np.polyfit(times[win], S[win], 1); res = S[win] - np.polyval(pfit, times[win])
+            r2 = float(1 - np.sum(res ** 2) / np.sum((S[win] - S[win].mean()) ** 2))
+            out['rates'].append(dict(L=L, V=V, dim=len(q['basis']), rate=float(pfit[0]), r2=r2, S_end=float(S[-1])))
+        print(f"    L = {L} (dim {len(q['basis'])}): rate dS/dt for V = {Vs}: " + ', '.join(f"{r['rate']:.4f}" for r in out['rates'] if r['L'] == L) +
+              "   (R^2 " + ', '.join(f"{r['r2']:.4f}" for r in out['rates'] if r['L'] == L) + ")")
+    rates = {(r['L'], r['V']): r['rate'] for r in out['rates']}
+    print("    rate relative to V = 0 (L = 20): " + ', '.join(f"V = {V}: {rates[(20, V)] / rates[(20, 0.0)]:.3f}" for V in Vs))
+    # ---------------------------------------------------------------- (B) Loschmidt echo R(t) = |<Neel|exp(-iHt)|Neel>|^2 and its recurrences
+    tl = np.linspace(0.0, 12.0, 49); lam_by = {}; rec_by = {}; worst_det = 0.0
+    for L in (12, 14, 16):
+        for V in (0.0, 1.0, 2.0, 4.0):
+            q = quench_setup((L,), V); psis = evolve(q, 12.0, 49); R = np.abs(psis[:, q['i0']]) ** 2
+            if V == 0.0:
+                worst_det = max(worst_det, float(np.abs(R - free_loschmidt(L, q['bonds'], q['occ'], tl)).max()))
+            imin = next(i for i in range(1, len(R) - 1) if R[i] < R[i - 1] and R[i] <= R[i + 1]); ipk = imin + int(np.argmax(R[imin:]))
+            lam = float(-math.log(R[4]) / L); lam_by[(L, V)] = lam; rec_by[(L, V)] = float(R[ipk])
+            out['loschmidt'].append(dict(L=L, V=V, lambda_t1=lam, t_first_min=float(tl[imin]), R_first_min=float(R[imin]), recurrence=float(R[ipk]), t_recurrence=float(tl[ipk])))
+        print(f"(B) L = {L}: rate function lambda(t = 1) = -ln R / L for V = 0, 1, 2, 4: " + ', '.join(f"{lam_by[(L, V)]:.4f}" for V in (0.0, 1.0, 2.0, 4.0)) +
+              "; largest recurrence of R within t <= 12: " + ', '.join(f"{rec_by[(L, V)]:.4f}" for V in (0.0, 1.0, 2.0, 4.0)))
+    # ---------------------------------------------------------------- (C) mutual-information fronts
+    # calibration of the estimator on a long free chain (the onset-threshold slope is biased high and only slowly approaches the quasiparticle value 4)
+    tc = np.linspace(0.0, 13.0, 131); cal = []
+    for rs_c in ([4, 5, 6, 7, 8], [8, 12, 16, 20, 24], [24, 36, 48]):
+        sp_, _ = front_speed(rs_c, onset_times(free_mi_series(160, 60, rs_c, tc), tc, 1e-3))
+        cal.append(dict(rs=rs_c, speed=sp_))
+    out['mi_calibration'] = cal
+    print("(C) calibration on a free chain of 160 sites (onset threshold 1e-3): front speed from r = " + '; '.join(f"{c['rs'][0]}..{c['rs'][-1]}: {c['speed']:.3f}" for c in cal) + "  (free quasiparticle value: 4)")
+    L = 18; A = [3, 4]; rs = list(range(2, 9)); tm = np.linspace(0.0, 2.6, 27); speeds = {}; worst_mi = 0.0
+    for V in (0.0, 1.0, 2.0, 4.0):
+        q = quench_setup((L,), V); psis = evolve(q, 2.6, 27)
+        SA = np.array([entropy_from_M(block_matrix(p, q['basis'], A, L)) for p in psis]); MI = np.zeros((len(rs), len(tm)))
+        for a, r in enumerate(rs):
+            B = [3 + r, 4 + r]
+            SB = np.array([entropy_from_M(block_matrix(p, q['basis'], B, L)) for p in psis])
+            SAB = np.array([entropy_from_M(block_matrix(p, q['basis'], A + B, L)) for p in psis])
+            MI[a] = SA + SB - SAB
+            if V == 0.0:
+                f = [free_quench_entropy((L,), q['sites'], q['bonds'], q['occ'], reg, tm) for reg in (A, B, A + B)]
+                worst_mi = max(worst_mi, float(np.abs(MI[a] - (f[0] + f[1] - f[2])).max()))
+        row = dict(V=V, rs=rs)
+        for thr in (1e-3, 1e-4):
+            on = onset_times(MI, tm, thr); v, r2 = front_speed(rs[2:], on[2:])                  # r = 4..8: short distances have no clean onset
+            row[f'onsets_{thr:g}'] = on.tolist(); row[f'speed_{thr:g}'] = v; row[f'r2_{thr:g}'] = r2
+            row[f'monotone_{thr:g}'] = bool(np.all(np.diff(on[2:]) > 0))
+        out['mi'].append(row); speeds[V] = row
+    for thr in (1e-3, 1e-4):
+        print(f"    interacting chain, L = {L}, 2-site blocks, r = 4..8, threshold {thr:g}: front speed for V = 0, 1, 2, 4: " + ', '.join(f"{speeds[V][f'speed_{thr:g}']:.3f}" for V in speeds) +
+              "   ratio to V = 0: " + ', '.join(f"{speeds[V][f'speed_{thr:g}'] / speeds[0.0][f'speed_{thr:g}']:.3f}" for V in speeds))
+    # ---------------------------------------------------------------- checks
+    check('dynamics', 'growth rate: V = 0 ED equals free fermions on the same chain (L = 12, 16, 20)', worst_free < 1e-9, f'max |dS| = {worst_free:.1e}')
+    check('dynamics', 'growth rate: V = 0, L = 20 reproduces the infinite-lattice rate within 0.5%', abs(rates[(20, 0.0)] / rate_inf - 1) < 0.005, f"{rates[(20, 0.0)]:.4f} vs {rate_inf:.4f}")
+    dev = max(abs(rates[(20, V)] / rates[(16, V)] - 1) for V in Vs)
+    check('dynamics', 'growth rate: finite-size converged (L = 16 and L = 20 agree within 1% for every V)', dev < 0.01, f'max difference {dev:.2%}; L = 12 at V = 4 is still off by {abs(rates[(12, 4.0)] / rates[(20, 4.0)] - 1):.0%}')
+    r2min = min(r['r2'] for r in out['rates'] if r['L'] == 20)
+    check('dynamics', 'growth rate: growth stays linear in the window for every V (R^2 > 0.99, L = 20)', r2min > 0.99, f'min R^2 {r2min:.4f}')
+    check('dynamics', 'Loschmidt: V = 0 ED equals the free determinant', worst_det < 1e-10, f'max |dR| = {worst_det:.1e}')
+    lam0 = [lam_by[(L_, 0.0)] for L_ in (12, 14, 16)]
+    check('dynamics', 'Loschmidt: free rate function lambda(t = 1) is extensive (spread over L = 12, 14, 16 below 8%)', (max(lam0) - min(lam0)) / np.mean(lam0) < 0.08, f"spread {(max(lam0) - min(lam0)) / np.mean(lam0):.1%}")
+    check('dynamics', 'Loschmidt: interactions slow the decay (lambda(t = 1) decreases with V for every L)', all(lam_by[(L_, 0.0)] > lam_by[(L_, 1.0)] > lam_by[(L_, 2.0)] > lam_by[(L_, 4.0)] for L_ in (12, 14, 16)), 'monotone in V')
+    check('dynamics', 'Loschmidt: the largest recurrence within t <= 12 shrinks with L for every V', all(rec_by[(12, V)] > rec_by[(14, V)] > rec_by[(16, V)] for V in (0.0, 1.0, 2.0, 4.0)), 'L = 12 > 14 > 16')
+    check('dynamics', 'mutual information: V = 0 ED equals free fermions', worst_mi < 1e-9, f'max |dMI| = {worst_mi:.1e}')
+    check('dynamics', 'mutual information: free-chain front-speed estimator converges toward 4 as r grows (decreasing, last within 6%)',
+          cal[0]['speed'] > cal[1]['speed'] > cal[2]['speed'] and abs(cal[2]['speed'] / 4 - 1) < 0.06, ', '.join(f"{c['speed']:.3f}" for c in cal))
+    check('dynamics', 'mutual information: a causal cone exists at every V (onset time increases with r, linear R^2 > 0.99 for r = 4..8)',
+          all(speeds[V]['monotone_0.001'] and speeds[V]['r2_0.001'] > 0.99 for V in speeds), 'R^2 ' + ', '.join(f"{speeds[V]['r2_0.001']:.4f}" for V in speeds))
+    save('dynamics', out)
+
+
+'''
+rep("def part_report():", new + "def part_report():")
+open('spacetime3d_experiment.py', 'w').write(src)
+PYEOF
+python3 patch6.py && (time timeout 290 python3 spacetime3d_experiment.py --part dynamics > dyn.log 2>&1; echo "exit=$?") 2>&1 | grep -E "real|exit"; cut -c1-380 dyn.log
+
+Response:
+
+real	1m8.265s
+exit=1
+=== dynamics ===
+(A) block of 6 sites, window t = 0.6..1.6: infinite-lattice rate 1.7402 (the long-block / long-time value is 8 ln2 / pi = 1.7651)
+    L = 12 (dim 924): rate dS/dt for V = [0.0, 0.5, 1.0, 2.0, 4.0]: 1.7460, 1.7507, 1.7659, 1.7471, 0.9473   (R^2 0.9995, 0.9992, 0.9973, 0.9773, 0.7536)
+    L = 16 (dim 12870): rate dS/dt for V = [0.0, 0.5, 1.0, 2.0, 4.0]: 1.7407, 1.7488, 1.7754, 1.8288, 1.1868   (R^2 0.9989, 0.9985, 0.9968, 0.9863, 0.9096)
+    L = 20 (dim 184756): rate dS/dt for V = [0.0, 0.5, 1.0, 2.0, 4.0]: 1.7403, 1.7482, 1.7746, 1.8285, 1.1837   (R^2 0.9989, 0.9985, 0.9967, 0.9863, 0.9096)
+    rate relative to V = 0 (L = 20): V = 0.0: 1.000, V = 0.5: 1.005, V = 1.0: 1.020, V = 2.0: 1.051, V = 4.0: 0.680
+(B) L = 12: rate function lambda(t = 1) = -ln R / L for V = 0, 1, 2, 4: 1.0679, 0.6903, 0.4170, 0.1825; largest recurrence of R within t <= 12: 0.0561, 0.1020, 0.1039, 0.3201
+(B) L = 14: rate function lambda(t = 1) = -ln R / L for V = 0, 1, 2, 4: 1.1019, 0.6799, 0.4128, 0.1746; largest recurrence of R within t <= 12: 0.0330, 0.0235, 0.0692, 0.2885
+(B) L = 16: rate function lambda(t = 1) = -ln R / L for V = 0, 1, 2, 4: 1.0358, 0.6812, 0.4082, 0.1689; largest recurrence of R within t <= 12: 0.0044, 0.0058, 0.0286, 0.2087
+(C) calibration on a free chain of 160 sites (onset threshold 1e-3): front speed from r = 4..8: 4.628; 8..24: 4.287; 24..48: 4.124  (free quasiparticle value: 4)
+    interacting chain, L = 18, 2-site blocks, r = 4..8, threshold 0.001: front speed for V = 0, 1, 2, 4: 4.628, 4.745, 5.100, 6.350   ratio to V = 0: 1.000, 1.025, 1.102, 1.372
+    interacting chain, L = 18, 2-site blocks, r = 4..8, threshold 0.0001: front speed for V = 0, 1, 2, 4: 5.177, 5.309, 5.847, 6.865   ratio to V = 0: 1.000, 1.025, 1.129, 1.326
+  [PASS] growth rate: V = 0 ED equals free fermions on the same chain (L = 12, 16, 20) -- max |dS| = 1.3e-12
+  [PASS] growth rate: V = 0, L = 20 reproduces the infinite-lattice rate within 0.5% -- 1.7403 vs 1.7402
+  [PASS] growth rate: finite-size converged (L = 16 and L = 20 agree within 1% for every V) -- max difference 0.27%; L = 12 at V = 4 is still off by 20%
+  [FAIL] growth rate: growth stays linear in the window for every V (R^2 > 0.99, L = 20) -- min R^2 0.9096
+  [PASS] Loschmidt: V = 0 ED equals the free determinant -- max |dR| = 4.4e-15
+  [PASS] Loschmidt: free rate function lambda(t = 1) is extensive (spread over L = 12, 14, 16 below 8%) -- spread 6.2%
+  [PASS] Loschmidt: interactions slow the decay (lambda(t = 1) decreases with V for every L) -- monotone in V
+  [PASS] Loschmidt: the largest recurrence within t <= 12 shrinks with L for every V -- L = 12 > 14 > 16
+  [PASS] mutual information: V = 0 ED equals free fermions -- max |dMI| = 4.6e-14
+  [PASS] mutual information: free-chain front-speed estimator converges toward 4 as r grows (decreasing, last within 6%) -- 4.628, 4.287, 4.124
+  [PASS] mutual information: a causal cone exists at every V (onset time increases with r, linear R^2 > 0.99 for r = 4..8) -- R^2 0.9988, 0.9985, 0.9992, 0.9995
+(68 s)
+
+================ summary of checks ================
+validate     PASS 4  WARN 0  FAIL 0
+growth       PASS 21  WARN 0  FAIL 0
+cones        PASS 6  WARN 0  FAIL 0
+ground       PASS 5  WARN 0  FAIL 0
+infinity     PASS 12  WARN 0  FAIL 0
+modular      PASS 6  WARN 0  FAIL 0
+interacting  PASS 5  WARN 0  FAIL 0
+report       PASS 0  WARN 0  FAIL 0
+dynamics     PASS 10  WARN 0  FAIL 1
+  [FAIL] dynamics: growth rate: growth stays linear in the window for every V (R^2 > 0.99, L = 20) -- min R^2 0.9096
+TOTAL: 69 passed, 0 warnings, 1 failed

@@ -1,0 +1,61 @@
+cd /home/squire/w && cat > proto7.py <<'E'
+import numpy as np, time, math
+import scipy.linalg as la
+import spacetime3d_experiment as m
+from scipy.sparse.linalg import expm_multiply
+from proto6 import setup
+E
+sed -i '/^# ---- (5,6)/,$d' proto6.py && cat >> proto7.py <<'E'
+# ---- (7) Loschmidt echo
+T = 12.0; nt = 49; times = np.linspace(0, T, nt)
+for L in [12, 14, 16]:
+    t0 = time.time(); out = []
+    for V in [0.0, 1.0, 2.0, 4.0]:
+        sites, bonds, L_, N, basis, i0, psi0, H = setup((L,), V)
+        psis = expm_multiply(-1j*H, psi0, start=0.0, stop=T, num=nt, endpoint=True)
+        R = np.abs(psis[:, i0])**2
+        if V == 0.0:
+            h = np.zeros((L, L)); 
+            for i, j in bonds: h[i, j] = h[j, i] = -1.0
+            w, Vv = np.linalg.eigh(h); occ = [k for k, s in enumerate(sites) if sum(s) % 2 == 0]
+            Rf = np.array([abs(np.linalg.det(((Vv*np.exp(-1j*w*t))@Vv.T)[np.ix_(occ, occ)]))**2 for t in times]); dif = float(np.abs(R-Rf).max())
+        k = int(np.argmax(R[3:] ) + 3)
+        # first local minimum then highest later peak
+        imin = next(i for i in range(1, nt-1) if R[i] < R[i-1] and R[i] <= R[i+1])
+        ipk = imin + int(np.argmax(R[imin:]))
+        out.append((V, round(float(R[imin]), 5), round(float(times[imin]), 2), round(float(R[ipk]), 4), round(float(times[ipk]), 2), round(-math.log(R[4])/L, 4)))
+    print(f'L={L}: V=0 ED vs determinant max|dR| = {dif:.1e}; (V, R_min, t_min, R_peak, t_peak, lambda(t=1)) =', out, f'[{time.time()-t0:.0f}s]')
+# ---- (8) mutual information fronts
+L = 18; times = np.linspace(0, 2.6, 27)
+A = [3, 4]
+for V in [0.0, 1.0, 2.0, 4.0]:
+    t0 = time.time()
+    sites, bonds, L_, N, basis, i0, psi0, H = setup((L,), V)
+    psis = expm_multiply(-1j*H, psi0, start=0.0, stop=2.6, num=27, endpoint=True)
+    rs = list(range(2, 9)); MI = np.zeros((len(rs), len(times)))
+    SA = np.array([m.entropy_from_M(m.block_matrix(p, basis, A, L)) for p in psis])
+    for a, r in enumerate(rs):
+        B = [3+r, 4+r]
+        SB = np.array([m.entropy_from_M(m.block_matrix(p, basis, B, L)) for p in psis])
+        SAB = np.array([m.entropy_from_M(m.block_matrix(p, basis, A+B, L)) for p in psis])
+        MI[a] = SA + SB - SAB
+    ons = []
+    for a in range(len(rs)):
+        idx = np.nonzero(MI[a] > 1e-3)[0]
+        if len(idx) == 0: ons.append(np.nan); continue
+        j = idx[0]; t_on = times[j] if j == 0 else times[j-1] + (1e-3 - MI[a, j-1])*(times[j]-times[j-1])/(MI[a, j]-MI[a, j-1]); ons.append(t_on)
+    ons = np.array(ons); ok = ~np.isnan(ons)
+    v = np.polyfit(ons[ok], np.array(rs)[ok], 1)[0] if ok.sum() > 2 else np.nan
+    print(f'V={V}: onset times (1e-3) r=2..8:', np.round(ons, 3).tolist(), f'| front speed (slope r vs t_onset) = {v:.3f} [{time.time()-t0:.0f}s]')
+E
+timeout 290 python3 proto7.py
+
+Response:
+
+L=12: V=0 ED vs determinant max|dR| = 1.6e-15; (V, R_min, t_min, R_peak, t_peak, lambda(t=1)) = [(0.0, 0.0, 1.0, 0.0561, 8.5, 1.0679), (1.0, 0.00025, 1.0, 0.102, 11.75, 0.6903), (2.0, 0.00671, 1.0, 0.1039, 9.5, 0.417), (4.0, 0.11017, 0.75, 0.3201, 9.0, 0.1825)] [0s]
+L=14: V=0 ED vs determinant max|dR| = 4.4e-15; (V, R_min, t_min, R_peak, t_peak, lambda(t=1)) = [(0.0, 0.0, 1.0, 0.033, 9.75, 1.1019), (1.0, 7e-05, 1.0, 0.0235, 11.25, 0.6799), (2.0, 0.00309, 1.0, 0.0692, 11.5, 0.4128), (4.0, 0.08001, 0.75, 0.2885, 10.25, 0.1746)] [1s]
+L=16: V=0 ED vs determinant max|dR| = 6.7e-16; (V, R_min, t_min, R_peak, t_peak, lambda(t=1)) = [(0.0, 0.0, 1.0, 0.0044, 10.75, 1.0358), (1.0, 2e-05, 1.0, 0.0058, 9.0, 0.6812), (2.0, 0.00146, 1.0, 0.0286, 8.5, 0.4082), (4.0, 0.05812, 0.75, 0.2087, 11.0, 0.1689)] [2s]
+V=0.0: onset times (1e-3) r=2..8: [0.001, 0.007, 0.252, 0.437, 0.665, 0.882, 1.108] | front speed (slope r vs t_onset) = 4.998 [7s]
+V=1.0: onset times (1e-3) r=2..8: [0.001, 0.007, 0.246, 0.428, 0.643, 0.854, 1.084] | front speed (slope r vs t_onset) = 5.130 [7s]
+V=2.0: onset times (1e-3) r=2..8: [0.001, 0.007, 0.234, 0.411, 0.608, 0.807, 1.015] | front speed (slope r vs t_onset) = 5.469 [8s]
+V=4.0: onset times (1e-3) r=2..8: [0.001, 0.007, 0.215, 0.359, 0.522, 0.679, 0.842] | front speed (slope r vs t_onset) = 6.592 [7s]

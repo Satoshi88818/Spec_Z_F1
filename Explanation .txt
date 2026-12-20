@@ -1,0 +1,28 @@
+There are three candidate explanations, and each predicts something different:
+
+1. **Tail artifact:** at strong V the correlations may have broader tails, so a fixed absolute threshold fires early even if the true front hasn't moved. This predicts the speed ratio depends strongly on threshold, and keeps growing with V even as the dynamics freeze.
+2. **Real speed-up of the bulk:** an amplitude-independent measure (an RMS correlation radius) would also speed up.
+3. **Something else about the correlator** (for example, signal arriving by a different channel than the quasiparticle pairs).
+
+I'll run several independent front probes across a wide range of V.
+
+The short answer: **I can't give a single clean cause.** I ruled out one explanation, and the evidence points to a plausible mechanism that I have not proven. I also need to correct how I reported the effect last time.
+
+**Correction to my last message.** The "1.33 to 1.37× faster at V = 4" figure is not a robust speed. The onset-threshold estimate varies a lot with threshold even for free fermions: at V = 0 it reads 4.2, 4.6, 5.2 and 6.0 at thresholds 1e-2, 1e-3, 1e-4 and 1e-5. At V = 4 the ratio to V = 0 is 1.25 at threshold 1e-2 and 1.37 at 1e-3. At V ≥ 8 the estimate becomes unphysical (8 to 12), because the correlations are a weak, nearly flat tail rather than a light cone.
+
+**Ruled out: the open ends.** I suspected a boundary resonance, since the end particle can hop at no interaction cost. On a ring with no boundaries the onset speeds are identical to the open chain to three digits (4.75 vs 4.76 and 5.89 vs 5.89 at V = 4). So it is bulk physics.
+
+**Evidence for the mechanism**
+
+- **Rare excitations, strongly paired.** At large V the entanglement entropy and the density of nearest-neighbour pairs both fall like V⁻², but the mutual information between blocks 4 sites apart stays at about 0.3 of the block entropy. The few excitations that exist are created in correlated pairs.
+- **Domain walls.** These plausibly are "00" and "11" defects between the two Néel patterns. A hop moves such a wall two sites at no energy cost, which would give it a maximum velocity of 4t, twice the free fermion's 2t. A created pair would then separate at up to 8t instead of 4t.
+- **Fits the V pattern.** The speed barely changes up to V = 2 (ratios 1.00, 1.02, 1.10) and jumps at V = 4, which is where the interaction gap opens, the regime where domain walls are the natural excitations.
+- **Numerical support, not confirmation.** In the exact two-defect sector on a 38-site ring, the defect separation grows ballistically. The mean spreads at about 4.1 per unit time, and the outer edge at a 1e-2 relative threshold moves at roughly 8 to 10, consistent with 8 but biased high by the same tail effect.
+
+**Still open**
+
+- I haven't verified the 4t wall velocity independently of those threshold-biased numbers.
+- The 18-site ring is too small to measure an 8t front. Distances cap at 9 and parity restricts the separations.
+- The far-distance mutual information at V = 16 depends on L (2.4e-2, 3.6e-2, 4.3e-2 for L = 14, 16, 18), and I don't understand why.
+
+ 
