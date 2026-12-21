@@ -1,0 +1,35 @@
+cd /home/squire/w && cat > ana1.py <<'E'
+import numpy as np, pickle, math
+import spacetime3d_experiment as m
+from big import onset_log
+st, MI, k0, tc = pickle.load(open('big_v4.pkl', 'rb')); rs = list(range(2, 19)); tt = np.arange(MI.shape[1]) * 0.1
+tf = np.arange(0, 6.01, 0.1); fr = m.free_mi_series(44, 15, rs, tf)         # exact V = 0, same geometry, to t = 6
+wins = [(4, 8), (6, 10), (8, 12), (10, 14), (12, 16), (14, 18), (4, 12), (8, 16), (4, 18)]
+print('onset times (log-linear interpolation) at threshold 1e-3, r = 4..18:')
+o4 = onset_log(MI, tt, 1e-3); o0 = onset_log(fr, tf, 1e-3)
+print('  V=4 (MPS):', np.round(o4[2:], 3).tolist()); print('  V=0 (exact):', np.round(o0[2:], 3).tolist())
+vac4 = m.kink_velocity(4.0)[0]
+for thr in (1e-2, 1e-3, 1e-4):
+    on4 = onset_log(MI, tt, thr); on0 = onset_log(fr, tf, thr); rows = []
+    for lo, hi in wins:
+        idx = [r - 2 for r in range(lo, hi + 1)]
+        a4, a0 = on4[idx], on0[idx]
+        if np.isnan(a4).any() or np.isnan(a0).any(): rows.append(f'{lo}-{hi}: n/a'); continue
+        v4 = m.front_speed(np.arange(lo, hi + 1), a4)[0]; v0 = m.front_speed(np.arange(lo, hi + 1), a0)[0]; rows.append(f'{lo}-{hi}: {v0:.2f}/{v4:.2f} = {v4 / v0:.3f}')
+    print(f'threshold {thr:g}:  window: v(V=0)/v(V=4) = ratio'); print('    ' + '; '.join(rows))
+print(f'vacuum kink pair velocity ratio at V=4: {vac4 / 2:.3f}')
+E
+python3 ana1.py
+
+Response:
+
+onset times (log-linear interpolation) at threshold 1e-3, r = 4..18:
+  V=4 (MPS): [0.236, 0.379, 0.54, 0.69, 0.86, 1.002, 1.188, 1.332, 1.51, 1.656, 1.846, 1.996, 2.199, 2.379, 2.667]
+  V=0 (exact): [0.274, 0.454, 0.678, 0.889, 1.113, 1.329, 1.558, 1.782, 2.016, 2.244, 2.477, 2.706, 2.946, 3.179, 3.417]
+threshold 0.01:  window: v(V=0)/v(V=4) = ratio
+    4-8: 4.24/5.30 = 1.250; 6-10: n/a; 8-12: n/a; 10-14: n/a; 12-16: n/a; 14-18: n/a; 4-12: n/a; 8-16: n/a; 4-18: n/a
+threshold 0.001:  window: v(V=0)/v(V=4) = ratio
+    4-8: 4.73/6.41 = 1.356; 6-10: 4.54/6.21 = 1.366; 8-12: 4.43/6.13 = 1.384; 10-14: 4.34/6.09 = 1.401; 12-16: 4.31/5.80 = 1.347; 14-18: 4.25/4.88 = 1.146; 4-12: 4.56/6.27 = 1.375; 8-16: 4.36/6.01 = 1.378; 4-18: 4.42/5.92 = 1.340
+threshold 0.0001:  window: v(V=0)/v(V=4) = ratio
+    4-8: 5.29/7.20 = 1.362; 6-10: 4.95/6.85 = 1.384; 8-12: 4.72/6.74 = 1.428; 10-14: 4.61/6.77 = 1.468; 12-16: 4.51/6.74 = 1.496; 14-18: 4.45/6.60 = 1.482; 4-12: 4.97/6.94 = 1.397; 8-16: 4.61/6.76 = 1.466; 4-18: 4.72/6.82 = 1.445
+vacuum kink pair velocity ratio at V=4: 1.876

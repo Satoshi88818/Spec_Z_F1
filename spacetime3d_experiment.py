@@ -24,9 +24,12 @@ Parts
                results to ~1e-12; V > 0 shows how interactions change Neel-quench entanglement growth and ground-state entropy
   dynamics   interacting quench dynamics on larger chains (Lanczos / sparse ED up to L = 20): entanglement growth rate versus V and L, Loschmidt echo and
              recurrences, mutual-information fronts (with a free-fermion calibration of the front estimator)
+  walls      domain walls of the strongly interacting t-V model: on an odd ring a single '00' wall has the exact dispersion -2 t cos(Q) per two-site step, so it moves
+             at 4 t (twice the free-fermion 2 t); spectrum, dynamics versus the exact one-wall problem, velocity versus V, particle-hole mirror; at finite V the
+             wall is the kink of the gapped XXZ chain (Delta = V/2) with the exact Bethe-ansatz dispersion, checked against momentum-resolved ED down to V = 3
   report     combine the saved results
 
-Usage      python spacetime3d_experiment.py --part validate growth cones ground infinity modular interacting dynamics report
+Usage      python spacetime3d_experiment.py --part validate growth cones ground infinity modular interacting dynamics walls report
 Needs      numpy, scipy.   Results are written to ./spacetime3d_results/*.json
 """
 import argparse, json, math, os, time
@@ -929,8 +932,214 @@ def part_dynamics():
     save('dynamics', out)
 
 
+# =============================================================== part: walls (domain walls at strong V)
+# Half-filled t-V chain, V >> t: the Neel patterns 1010.. and 0101.. are the two vacua; a "00" or "11" bond is a domain wall.  The interaction energy is V times the number
+# of "11" bonds, and a hop next to a wall moves it by TWO sites without changing that number, so a wall is a free particle with E(Q) = -2 t cos Q per two-site step:
+# bandwidth 4 t and maximum velocity 2 * 2 t = 4 t, twice the free-fermion maximum 2 t.  An odd ring with N = (L-1)/2 particles contains exactly one "00" wall and no "11"
+# wall, so the one-wall problem can be tested exactly in the full model (this is a statement about V -> infinity; the band is isolated only for V >~ 8 on these rings).
+def ring_bonds(L):
+    return cluster_bonds((L,))[1] + [(0, L - 1)]
+
+
+def _popcount(x, nbits):
+    c = np.zeros_like(x)
+    for s in range(nbits):
+        c += (x >> s) & 1
+    return c
+
+
+def _bitpos(x, nbits):
+    p = np.zeros_like(x)
+    for s in range(nbits):
+        p = np.where((x >> s) & 1 == 1, s, p)
+    return p
+
+
+_BAND_CACHE = {}
+
+
+def one_wall_band(L, V):
+    """Lowest L levels of the t-V model on an odd ring with N = (L-1)/2 (the one-wall band for large V) and the gap to the next level."""
+    if (L, V) not in _BAND_CACHE:
+        basis = cached_basis(L, (L - 1) // 2); H = tv_hamiltonian(basis, ring_bonds(L), 1.0, V)
+        w = np.sort(eigsh(H, k=L + 3, which='SA', ncv=min(len(basis) - 1, 3 * L + 30), return_eigenvectors=False))
+        _BAND_CACHE[(L, V)] = (w[:L], float(w[L] - w[L - 1]))
+    return _BAND_CACHE[(L, V)]
+
+
+def wall_velocity(band):
+    """Maximum wall velocity from the band: E(Q_m), Q_m = 2 pi m / L, is read from the +-Q pairs, fitted with cos(kQ), k <= 4; a wall moves 2 sites per unit of Q-translation."""
+    L = len(band)
+    Em = np.array([band[0]] + [0.5 * (band[2 * m - 1] + band[2 * m]) for m in range(1, (L - 1) // 2 + 1)]); Q = 2 * np.pi * np.arange(len(Em)) / L
+    A = np.stack([np.cos(k_ * Q) for k_ in range(5)], 1); a = np.linalg.lstsq(A, Em, rcond=None)[0]
+    qq = np.linspace(0, np.pi, 2001); dE = -sum(k_ * a[k_] * np.sin(k_ * qq) for k_ in range(1, 5))
+    return float(2 * np.abs(dE).max()), float(np.abs(A @ a - Em).max())
+
+
+
+def kink_dispersion(V, ks):
+    """Exact one-kink (domain-wall) dispersion of the gapped XXZ chain J (SxSx + SySy + Delta SzSz), J = 2 t = 2, Delta = V/2 = cosh(eta) > 1:
+    eps(k) = J sinh(eta) (K(kappa)/pi) sqrt(1 - kappa^2 cos^2 k), with the nome exp(-pi K'/K) = exp(-eta).  Returns eps and d eps / dk (k conjugate to the wall position in sites).
+    For eta -> infinity it reduces to the strong-V wall band -2 t cos(2k); at Delta -> 1 its maximum velocity tends to the Heisenberg spinon value pi J / 2."""
+    import mpmath as mp
+    with mp.workdps(150):                                  # at Delta = 1.001 the complement 1 - kappa^2 is ~1e-96
+        eta = mp.acosh(mp.mpf(V) / 2); mm = mp.mfrom(q=mp.exp(-eta)); Kc = mp.ellipk(mm); pref = 2 * mp.sinh(eta) * Kc / mp.pi
+        eps = np.array([float(pref * mp.sqrt(1 - mm * mp.cos(k) ** 2)) for k in ks])
+        deps = np.array([float(pref * (mm * mp.sin(2 * k) / 2) / mp.sqrt(1 - mm * mp.cos(k) ** 2)) for k in ks])
+    return eps, deps
+
+
+def kink_velocity(V):
+    eps, deps = kink_dispersion(V, np.linspace(0, math.pi, 801))
+    return float(np.abs(deps).max()), float(eps.min()), float(eps.max())
+
+
+def wall_momentum_band(L, V, penalty=20.0):
+    """Lowest state in each translation sector K = 2 pi m / L of the odd ring N = (L-1)/2 (needs N - 1 even, so that the wrap sign is +), started from the bare wall.
+    This isolates the one-wall branch even where it overlaps other levels in energy.  The penalty lifts the complement of the sector above the band.
+    Returns the energies E(K) and the weight of the bare-wall state in the state found."""
+    from scipy.sparse.linalg import LinearOperator
+    N = (L - 1) // 2; assert (N - 1) % 2 == 0
+    basis = cached_basis(L, N); H = tv_hamiltonian(basis, ring_bonds(L), 1.0, V); mask = (1 << L) - 1
+    perm = np.searchsorted(basis, ((basis << 1) & mask) | (basis >> (L - 1))); sign = np.where((basis >> (L - 1)) & 1 == 1, (-1) ** (N - 1), 1).astype(float)
+
+    def T(x):
+        y = np.empty_like(x); y[perm] = sign * x; return y
+
+    def P(x, K):
+        acc = np.zeros_like(x); y = x.copy()
+        for j in range(L):
+            acc += np.exp(1j * K * j) * y; y = T(y)
+        return acc / L
+    e0 = np.zeros(len(basis), dtype=complex); e0[int(np.searchsorted(basis, sum(1 << k for k in range(0, 2 * N, 2))))] = 1.0
+    E, W = [], []
+    for mm in range((L - 1) // 2 + 1):
+        K = 2 * np.pi * mm / L; v0 = P(e0, K); v0 /= np.linalg.norm(v0)
+
+        def mv(x, K=K):
+            px = P(x, K); return P(H @ px, K) + penalty * (x - px)
+        w, vec = eigsh(LinearOperator((len(basis),) * 2, matvec=mv, dtype=complex), k=1, which='SA', v0=v0, tol=1e-9, ncv=40)
+        E.append(float(w[0])); W.append(float(abs(np.vdot(vec[:, 0], v0)) ** 2))
+    return np.array(E), np.array(W)
+
+
+def part_walls():
+    out = dict(spectrum=[], velocity=[], dynamics={}, mirror={})
+    # ---------------------------------------------------------------- (1) one-wall spectrum: shape converges as 1/V, uniform background shift, bandwidth
+    for L in (15, 17, 19):
+        rows = []
+        for V in (16.0, 64.0, 256.0, 1024.0):
+            band, gap = one_wall_band(L, V); shift = float(band.mean()); e = band - shift
+            res = min(float(np.abs(e - np.sort(-2 * np.cos(2 * np.pi * (np.arange(L) + phi) / L))).max()) for phi in (0.0, 0.5))
+            rows.append(dict(L=L, V=V, shift_times_V=shift * V, residual=res, width=float(band.max() - band.min())))
+        out['spectrum'] += rows
+        print(f"(1) L = {L}: residual of the band shape against -2 cos(2 pi (m + phi)/L) for V = 16, 64, 256, 1024: " + ', '.join(f"{r['residual']:.1e}" for r in rows) +
+              f";  shift*V = {rows[-1]['shift_times_V']:.2f};  width = {rows[-1]['width']:.4f} (odd-ring value 2 + 2 cos(pi/L) = {2 + 2 * math.cos(math.pi / L):.4f})")
+    # ---------------------------------------------------------------- (2) maximum wall velocity versus V
+    L = 19
+    for V in (2.5, 3.0, 4.0, 6.0, 8.0, 16.0, 64.0, 1024.0):
+        band, gap = one_wall_band(L, V); v, resid = wall_velocity(band)
+        out['velocity'].append(dict(V=V, v_max=v, gap=gap, fit_residual=resid, isolated=bool(gap > 1.0 and resid < 0.01)))
+    print(f"(2) L = {L}: maximum wall velocity (free fermion: 2; V -> infinity: 4); '*' = band not isolated, value not trustworthy")
+    print('    ' + '; '.join(f"V = {r['V']:g}: {r['v_max']:.3f}{'' if r['isolated'] else '*'} (gap {r['gap']:.2f})" for r in out['velocity']))
+    # ---------------------------------------------------------------- (3) dynamics of a single wall: full model (V = 64) versus the exact one-wall problem
+    L = 21; N = (L - 1) // 2; basis = cached_basis(L, N); mask = (1 << L) - 1
+    rot = lambda c: ((c >> 1) | ((c & 1) << (L - 1))) & mask
+    a11 = basis & rot(basis); a00 = (~basis) & (~rot(basis)) & mask
+    insec = (_popcount(a11, L) == 0) & (_popcount(a00, L) == 1); x_of = np.where(insec, _bitpos(a00, L), -1)
+    cfg0 = sum(1 << k for k in range(0, 2 * N, 2)); x0 = int(_bitpos(np.array([(~cfg0) & (~rot(cfg0)) & mask]), L)[0])
+    nt = 25; tt = np.linspace(0.0, 2.4, nt)
+    psi0 = np.zeros(len(basis), dtype=complex); psi0[int(np.searchsorted(basis, cfg0))] = 1.0
+    Hs = np.zeros((L, L))
+    for x in range(L):
+        Hs[x, (x + 2) % L] -= 1; Hs[(x + 2) % L, x] -= 1                               # exact one-wall problem: x -> x +- 2, amplitude t
+    w_, U_ = np.linalg.eigh(Hs); Ps = np.array([np.abs((U_ * np.exp(-1j * w_ * t)) @ U_[x0, :]) ** 2 for t in tt])
+    psis = evolve(dict(H=tv_hamiltonian(basis, ring_bonds(L), 1.0, 64.0), psi0=psi0), 2.4, nt); P = np.abs(psis) ** 2
+    dx = np.array([(x - x0 + L // 2) % L - L // 2 for x in range(L)]); worst = 0.0; leak = []; rms_f = []; rms_s = []
+    for k in range(nt):
+        Pf = np.array([P[k][x_of == x].sum() for x in range(L)]); leak.append(1 - Pf.sum()); Pf = Pf / Pf.sum()
+        worst = max(worst, float(np.abs(Pf - Ps[k]).max())); rms_f.append(math.sqrt((Pf * dx ** 2).sum())); rms_s.append(math.sqrt((Ps[k] * dx ** 2).sum()))
+    tw = (tt >= 0.4) & (tt <= 1.6); sp_full = float(np.mean(np.array(rms_f)[tw] / tt[tw])); sp_exact = float(np.mean(np.array(rms_s)[tw] / tt[tw]))
+    tails = []
+    for k in (10, 15, 20):                                                             # half-site tolerance: wall positions are even integers, fronts 2t and 4t are not
+        t = round(float(tt[k]), 6); Pf = np.array([P[k][x_of == x].sum() for x in range(L)]); Pf /= Pf.sum()
+        nb = np.arange(-15, 16); free = float(np.sum(jv(nb, 2 * t) ** 2 * (np.abs(nb) > 2 * t + 0.5)))     # a free fermion hops one site: front 2t
+        tails.append(dict(t=t, beyond_2t=float(Pf[np.abs(dx) > 2 * t + 0.5].sum()), beyond_4t=float(Pf[np.abs(dx) > 4 * t + 0.5].sum()), free_beyond_2t=free))
+    out['dynamics'] = dict(max_dP=worst, leak=leak[-1], speed_full=sp_full, speed_exact=sp_exact, tails=tails)
+    print(f"(3) one wall on a ring of {L} sites at V = 64: max |P_full - P_wall| = {worst:.1e}; weight outside the one-wall sector {leak[-1]:.1e}; rms displacement / t = {sp_full:.3f} "
+          f"(exact {sp_exact:.3f}; infinite line 2 sqrt 2 = {2 * math.sqrt(2):.3f}; free fermion sqrt 2 = {math.sqrt(2):.3f})")
+    for r_ in tails:
+        print(f"    t = {r_['t']:.1f}: probability beyond the free-fermion front 2t: {r_['beyond_2t']:.3f} (a free fermion: {r_['free_beyond_2t']:.3f}); beyond the wall front 4t: {r_['beyond_4t']:.3f}")
+    # ---------------------------------------------------------------- (4) particle-hole mirror: the 11 wall band is the 00 band inverted and shifted by V
+    Ls = 13; sp = {}
+    for Nn in ((Ls - 1) // 2, (Ls + 1) // 2):
+        sp[Nn] = np.linalg.eigvalsh(tv_hamiltonian(cached_basis(Ls, Nn), ring_bonds(Ls), 1.0, 64.0).toarray())[:Ls]
+    b00 = sp[(Ls - 1) // 2] - sp[(Ls - 1) // 2].mean(); b11 = sp[(Ls + 1) // 2] - sp[(Ls + 1) // 2].mean()
+    out['mirror'] = dict(inverted_diff=float(np.abs(b11 - np.sort(-b00)).max()), same_diff=float(np.abs(b11 - b00).max()), offset=float(sp[(Ls + 1) // 2].mean() - sp[(Ls - 1) // 2].mean()))
+    print(f"(4) L = {Ls}, V = 64: 11-wall band versus the 00-wall band: inverted max diff {out['mirror']['inverted_diff']:.3f} (same orientation {out['mirror']['same_diff']:.3f}); mean energy offset {out['mirror']['offset']:.4f} (V = 64)")
+    # ---------------------------------------------------------------- (5) finite V: the wall is the kink of the gapped XXZ chain (Delta = V/2); exact dispersion versus momentum-resolved ED
+    try:
+        import mpmath  # noqa: F401
+        have_mp = True
+    except ImportError:
+        have_mp = False
+    out['kink'] = dict(velocity=[], dispersion=[])
+    if have_mp:
+        for V in (2.002, 2.2, 3.0, 4.0, 6.0, 8.0, 16.0, 64.0, 1024.0):
+            v, e0, e1 = kink_velocity(V); out['kink']['velocity'].append(dict(V=V, v_max=v, eps_min=e0, eps_max=e1, ratio=e1 / max(e0, 1e-300)))
+        print("(5) exact kink dispersion (Bethe ansatz, Delta = V/2): maximum velocity versus V (free fermion 2; V -> infinity 4; Heisenberg point pi):\n    " +
+              '; '.join(f"V = {r['V']:g}: {r['v_max']:.3f} (x{r['v_max'] / 2:.2f}; eps_max/eps_min {('%.1f' % r['ratio']) if r['ratio'] < 1e4 else '> 1e4'})" for r in out['kink']['velocity']))
+        for L, Vs in ((15, (3.0, 4.0, 6.0, 8.0, 16.0, 64.0)), (19, (4.0, 8.0))):
+            for V in Vs:
+                E, Wt = wall_momentum_band(L, V); Kk = 2 * np.pi * np.arange(len(E)) / L; eps, _ = kink_dispersion(V, Kk)
+                d = np.abs((E - E.mean()) - (eps - eps.mean())); width = float(eps.max() - eps.min())
+                out['kink']['dispersion'].append(dict(L=L, V=V, max_err=float(d.max()), rel_err=float(d.max() / width), wall_weight_min=float(Wt.min())))
+            print(f"    momentum-resolved ED on L = {L}: max |E(K) - eps(K)| as a fraction of the band width, V = " + ', '.join(f"{r['V']:g}: {r['rel_err']:.2%}" for r in out['kink']['dispersion'] if r['L'] == L) +
+                  "  (bare-wall weight in the state found: " + ', '.join(f"{r['wall_weight_min']:.2f}" for r in out['kink']['dispersion'] if r['L'] == L) + ")")
+    # ---------------------------------------------------------------- checks
+    for L in (15, 17, 19):
+        r = {s['V']: s for s in out['spectrum'] if s['L'] == L}
+        ratio = r[64.0]['residual'] / r[256.0]['residual']
+        check('walls', f'L = {L}: one-wall band shape converges as 1/V (residual 64 -> 256 falls by 3.5-4.5, and < 5e-3 at V = 1024)', 3.5 < ratio < 4.5 and r[1024.0]['residual'] < 5e-3,
+              f"ratio {ratio:.2f}; residuals {r[64.0]['residual']:.1e}, {r[256.0]['residual']:.1e}, {r[1024.0]['residual']:.1e}")
+        check('walls', f'L = {L}: uniform background shift is -(L-3) t^2/V (V >= 256)', abs(r[256.0]['shift_times_V'] + (L - 3)) < 0.1 and abs(r[1024.0]['shift_times_V'] + (L - 3)) < 0.1,
+              f"shift*V = {r[256.0]['shift_times_V']:.3f}, {r[1024.0]['shift_times_V']:.3f} vs {-(L - 3)}")
+        check('walls', f'L = {L}: bandwidth equals the odd-ring value 2 + 2 cos(pi/L) (V = 1024, within 2e-3)', abs(r[1024.0]['width'] - (2 + 2 * math.cos(math.pi / L))) < 2e-3, f"{r[1024.0]['width']:.4f} vs {2 + 2 * math.cos(math.pi / L):.4f}")
+    vel = {r['V']: r for r in out['velocity']}
+    check('walls', 'wall band is isolated for V >= 8 (gap to the next level > 1, fit residual < 0.01)', all(vel[V]['isolated'] for V in (8.0, 16.0, 64.0, 1024.0)),
+          ', '.join(f"V = {V:g}: gap {vel[V]['gap']:.2f}, residual {vel[V]['fit_residual']:.1e}" for V in (8.0, 16.0, 64.0, 1024.0)))
+    check('walls', 'maximum wall velocity is 4 (twice the free-fermion 2) for V >= 8, within 1.5%', all(abs(vel[V]['v_max'] / 4 - 1) < 0.015 for V in (8.0, 16.0, 64.0, 1024.0)),
+          ', '.join(f"V = {V:g}: {vel[V]['v_max']:.3f}" for V in (8.0, 16.0, 64.0, 1024.0)))
+    if not have_mp:
+        check('walls', 'mpmath available for the exact kink dispersion', False, 'install mpmath to run section (5)', severity='warn')
+    else:
+        kv = {r['V']: r for r in out['kink']['velocity']}
+        check('walls', 'kink dispersion: maximum velocity tends to 4 for V -> infinity (V = 1024 within 1e-3) and to the Heisenberg spinon value pi at Delta -> 1 (V = 2.002 within 2%)',
+              abs(kv[1024.0]['v_max'] - 4) < 1e-3 and abs(kv[2.002]['v_max'] / math.pi - 1) < 0.02, f"{kv[1024.0]['v_max']:.4f}; {kv[2.002]['v_max']:.4f} vs {math.pi:.4f}")
+        vs_ = [kv[V]['v_max'] for V in (2.2, 3.0, 4.0, 6.0, 8.0, 16.0, 64.0, 1024.0)]
+        check('walls', 'kink dispersion: maximum velocity increases monotonically with V (2.2 ... 1024), always above the free-fermion 2', all(b_ > a_ for a_, b_ in zip(vs_, vs_[1:])) and min(vs_) > 2, ', '.join(f'{x:.3f}' for x in vs_))
+        check('walls', 'kink dispersion agrees with the isolated-band ED velocity (L = 19) for V = 8, 16, 64 (within 1.5%)', all(abs(kv[V]['v_max'] / vel[V]['v_max'] - 1) < 0.015 for V in (8.0, 16.0, 64.0)),
+              ', '.join(f"V = {V:g}: {kv[V]['v_max']:.4f} vs {vel[V]['v_max']:.4f}" for V in (8.0, 16.0, 64.0)))
+        check('walls', 'ED isolates the one-wall band exactly where the kink band lies below the three-kink threshold (eps_max < 3 eps_min), V = 4, 6, 8, 16',
+              all((kv[V]['ratio'] < 3) == vel[V]['isolated'] for V in (4.0, 6.0, 8.0, 16.0)), ', '.join(f"V = {V:g}: ratio {kv[V]['ratio']:.1f}, isolated {vel[V]['isolated']}" for V in (4.0, 6.0, 8.0, 16.0)))
+        dd = {(r['L'], r['V']): r for r in out['kink']['dispersion']}
+        check('walls', 'momentum-resolved ED reproduces the exact kink dispersion for V >= 6 (within 0.5% of the band width, L = 15) and V = 3, 4 (within 2%)',
+              all(dd[(15, V)]['rel_err'] < 0.005 for V in (6.0, 8.0, 16.0, 64.0)) and all(dd[(15, V)]['rel_err'] < 0.02 for V in (3.0, 4.0)), ', '.join(f"V = {V:g}: {dd[(15, V)]['rel_err']:.2%}" for V in (3.0, 4.0, 6.0, 8.0, 16.0, 64.0)))
+        check('walls', 'V = 4 is covered: the dispersion error is below 1% of the band width on L = 19 and smaller than on L = 15 (finite-size error shrinks), so v_max(V = 4) = exact value',
+              dd[(19, 4.0)]['rel_err'] < 0.01 and dd[(19, 4.0)]['rel_err'] < dd[(15, 4.0)]['rel_err'], f"L = 15: {dd[(15, 4.0)]['rel_err']:.2%}, L = 19: {dd[(19, 4.0)]['rel_err']:.2%}; v_max(4) = {kv[4.0]['v_max']:.3f} = {kv[4.0]['v_max'] / 2:.2f} x free fermion")
+    d3 = out['dynamics']
+    check('walls', 'full model (V = 64) reproduces the exact one-wall dynamics (max |dP| < 2e-3)', d3['max_dP'] < 2e-3, f"max |dP| = {d3['max_dP']:.1e}")
+    check('walls', 'weight outside the one-wall sector stays perturbative (< 2%)', abs(d3['leak']) < 0.02, f"{d3['leak']:.1e}")
+    check('walls', 'rms wall displacement is 2 sqrt 2 t (twice the free-fermion sqrt 2 t), within 1%', abs(sp_full / (2 * math.sqrt(2)) - 1) < 0.01, f"{sp_full:.3f} vs {2 * math.sqrt(2):.3f}")
+    check('walls', 'the wall passes the free-fermion front (> 25% of its weight beyond 2t) but not its own (< 5% beyond 4t), at t = 1, 1.5, 2',
+          all(r_['beyond_2t'] > 0.25 and r_['beyond_4t'] < 0.05 for r_ in tails), ', '.join(f"t = {r_['t']:.1f}: {r_['beyond_2t']:.2f} / {r_['beyond_4t']:.3f}" for r_ in tails))
+    check('walls', 'particle-hole mirror: the 11-wall band is the 00-wall band inverted (< 0.1) and shifted by exactly V (within 1e-3)', out['mirror']['inverted_diff'] < 0.1 and abs(out['mirror']['offset'] - 64.0) < 1e-3,
+          f"inverted diff {out['mirror']['inverted_diff']:.3f}, offset {out['mirror']['offset']:.4f}")
+    save('walls', out)
+
+
 def part_report():
-    d = {k: load(k) for k in ['validate', 'growth', 'cones', 'ground', 'infinity', 'modular', 'interacting', 'dynamics'] if os.path.exists(os.path.join(OUT, k + '.json'))}
+    d = {k: load(k) for k in ['validate', 'growth', 'cones', 'ground', 'infinity', 'modular', 'interacting', 'dynamics', 'walls'] if os.path.exists(os.path.join(OUT, k + '.json'))}
     d.get('modular', {}).pop('hop', None); d.get('modular', {}).pop('bw', None)
     if os.path.exists(os.path.join(OUT, 'checks.json')):
         d['checks'] = load('checks')
@@ -941,7 +1150,7 @@ def part_report():
 
 if __name__ == '__main__':
     ap = argparse.ArgumentParser()
-    ap.add_argument('--part', nargs='+', default=['validate', 'growth', 'cones', 'ground', 'infinity', 'modular', 'interacting', 'dynamics', 'report'])
+    ap.add_argument('--part', nargs='+', default=['validate', 'growth', 'cones', 'ground', 'infinity', 'modular', 'interacting', 'dynamics', 'walls', 'report'])
     a = ap.parse_args()
     if os.path.exists(os.path.join(OUT, 'checks.json')) and a.part == ap.get_default('part'):
         os.remove(os.path.join(OUT, 'checks.json'))     # a full run starts a fresh record

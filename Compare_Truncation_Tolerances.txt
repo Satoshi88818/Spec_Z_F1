@@ -1,0 +1,50 @@
+cd /home/squire/w && cat > ana2.py <<'E'
+import numpy as np, pickle, math
+import spacetime3d_experiment as m
+from big import onset_log
+rs = list(range(2, 19)); tt = np.arange(29) * 0.1
+a = pickle.load(open('big_v4.pkl', 'rb'))[1]; b = pickle.load(open('big_v4b.pkl', 'rb'))[1]
+d = np.abs(a - b); print('eps 1e-9 vs 1e-10: max |dMI| per r (r=4..18):', np.array2string(d.max(axis=1)[2:], precision=1))
+big = (a > 1e-4)
+print('max |dMI| where MI > 1e-4:', f'{d[big].max():.1e}', '| relative at MI ~ 1e-3 .. 1e-2:', f'{(d / np.maximum(a, 1e-300))[(a > 1e-3) & (a < 1e-2)].max():.1e}')
+for thr in (1e-2, 1e-3, 1e-4):
+    oa, ob = onset_log(a, tt, thr), onset_log(b, tt, thr)
+    print(f'thr {thr:g}: onset difference (1e-9 vs 1e-10) for r = 4..18:', np.array2string((oa - ob)[2:], precision=3))
+tf = np.arange(0, 6.01, 0.1); fr = m.free_mi_series(44, 15, rs, tf)
+def windows(MI, tt, thr, lo_hi):
+    on = onset_log(MI, tt, thr); out = []
+    for lo, hi in lo_hi:
+        o = on[[r - 2 for r in range(lo, hi + 1)]]
+        out.append((0.5 * (lo + hi), m.front_speed(np.arange(lo, hi + 1), o)[0] if not np.isnan(o).any() else np.nan))
+    return out
+W = [(4, 8), (6, 10), (8, 12), (10, 14), (12, 16)]
+print('\nwindowed speeds (eps = 1e-10 data) and 1/r extrapolation v(r) = v_inf + c / r:')
+for thr in (1e-3, 1e-4):
+    w0 = windows(fr, tf, thr, W); w4 = windows(b, tt, thr, W)
+    for nm, w in (('V=0 exact', w0), ('V=4 MPS  ', w4)):
+        x = np.array([p[0] for p in w if not np.isnan(p[1])]); y = np.array([p[1] for p in w if not np.isnan(p[1])])
+        cfit = np.polyfit(1 / x, y, 1); cfit_late = np.polyfit(1 / x[1:], y[1:], 1)
+        print(f'  thr {thr:g} {nm}: speeds ' + ', '.join(f'{v:.2f}' for v in y) + f' (centres {x.tolist()}); v_inf = {cfit[1]:.2f} (all windows), {cfit_late[1]:.2f} (without the first)')
+E
+python3 ana2.py
+
+Response:
+
+eps 1e-9 vs 1e-10: max |dMI| per r (r=4..18): [1.6e-05 1.6e-05 1.8e-05 1.2e-05 1.1e-05 5.8e-06 5.1e-06 6.0e-06 4.6e-06
+ 3.5e-06 3.7e-06 2.7e-06 2.2e-06 1.3e-06 1.2e-06]
+max |dMI| where MI > 1e-4: 2.8e-05 | relative at MI ~ 1e-3 .. 1e-2: 1.8e-03
+thr 0.01: onset difference (1e-9 vs 1e-10) for r = 4..18: [5.179e-05 6.352e-05 1.084e-04 2.757e-05 4.619e-06 6.906e-05       nan
+       nan       nan       nan       nan       nan       nan       nan
+       nan]
+thr 0.001: onset difference (1e-9 vs 1e-10) for r = 4..18: [ 2.678e-05  3.037e-05 -6.035e-06 -9.186e-05 -9.333e-05 -1.172e-04
+ -1.487e-04 -9.187e-05 -9.377e-05 -3.580e-05 -6.515e-05 -4.143e-05
+ -1.131e-04 -1.277e-04 -9.242e-04]
+thr 0.0001: onset difference (1e-9 vs 1e-10) for r = 4..18: [-3.155e-04 -9.058e-05 -5.711e-05 -8.690e-05  7.494e-06  1.507e-05
+  1.396e-04  1.804e-04  2.164e-04  1.719e-04  2.981e-04  3.003e-04
+  1.767e-04  1.299e-04  2.254e-04]
+
+windowed speeds (eps = 1e-10 data) and 1/r extrapolation v(r) = v_inf + c / r:
+  thr 0.001 V=0 exact: speeds 4.73, 4.54, 4.43, 4.34, 4.31 (centres [6.0, 8.0, 10.0, 12.0, 14.0]); v_inf = 3.98 (all windows), 3.98 (without the first)
+  thr 0.001 V=4 MPS  : speeds 6.41, 6.20, 6.13, 6.09, 5.80 (centres [6.0, 8.0, 10.0, 12.0, 14.0]); v_inf = 5.54 (all windows), 5.44 (without the first)
+  thr 0.0001 V=0 exact: speeds 5.29, 4.95, 4.72, 4.61, 4.51 (centres [6.0, 8.0, 10.0, 12.0, 14.0]); v_inf = 3.92 (all windows), 3.92 (without the first)
+  thr 0.0001 V=4 MPS  : speeds 7.21, 6.86, 6.74, 6.77, 6.74 (centres [6.0, 8.0, 10.0, 12.0, 14.0]); v_inf = 6.33 (all windows), 6.59 (without the first)
