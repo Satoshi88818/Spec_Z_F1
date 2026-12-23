@@ -1,0 +1,38 @@
+**Theorem (Exact entanglement after the Néel quench on \(\mathbb{Z}^d\)).**
+
+Let \(H=-\sum_{\langle x y\rangle}c_x^\dagger c_y\) be the free tight-binding Hamiltonian on the infinite hypercubic lattice \(\mathbb{Z}^d\). Let \(\lvert\Psi_0\rangle\) be the Néel product state
+\[
+\lvert\Psi_0\rangle=\prod_{x\in\mathbb{Z}^d,\,x_1+\cdots+x_d\text{ even}}c_x^\dagger\lvert0\rangle.
+\]
+For any rectangular box
+\[
+A=\prod_{a=1}^d\{0,1,\dots,\ell_a-1\}
+\]
+and any time \(t\in\mathbb{R}\), the entanglement entropy of the reduced density matrix \(\rho_A(t)=\operatorname{Tr}_{A^c}\lvert\Psi(t)\rangle\langle\Psi(t)\rvert\) is given exactly by
+\[
+S_A(t)=\sum_{i_1=0}^{\ell_1-1}\cdots\sum_{i_d=0}^{\ell_d-1}H_2\Bigl(\frac{1+\mu_{i_1}^{(1)}\cdots\mu_{i_d}^{(d)}}{2}\Bigr),
+\]
+where \(H_2(\lambda)=-\lambda\log\lambda-(1-\lambda)\log(1-\lambda)\) is the binary entropy function and, for each direction \(a=1,\dots,d\), the numbers \(\mu_0^{(a)},\dots,\mu_{\ell_a-1}^{(a)}\) are the eigenvalues of the \(\ell_a\times\ell_a\) Hermitian matrix
+\[
+\bigl(M_1(\ell_a;t)\bigr)_{jk}=(-1)^k\,i^{j-k}\,J_{j-k}(4t),\qquad j,k=0,\dots,\ell_a-1
+\]
+(\(J_n\) denotes the Bessel function of the first kind of order \(n\)).
+
+In particular, the correlation matrix of the subsystem \(A\) is unitarily equivalent to
+\[
+C_A(t)=\frac12\Bigl(I+M_1(\ell_1;t)\otimes\cdots\otimes M_1(\ell_d;t)\Bigr).
+\]
+
+**Corollary (quasiparticle form and volume-law saturation).**  
+Writing \(\mu_i^{(a)}=\operatorname{sign}(\mu_i^{(a)})\,e^{-\delta_i^{(a)}}\) with \(\delta_i^{(a)}\ge0\), one has the exact expansion
+\[
+S_A(t)=\Bigl(\prod_a\ell_a\Bigr)\ln2-\sum_{i_1\dots i_d}\operatorname{deficit}\bigl(\mu_{i_1}^{(1)}\cdots\mu_{i_d}^{(d)}\bigr),
+\]
+where \(\operatorname{deficit}(x)=\ln2-H_2\bigl((1+x)/2\bigr)\). Consequently
+\[
+\lim_{t\to\infty}S_A(t)=\operatorname{Vol}(A)\cdot\ln2
+\]
+and the approach is controlled by the product of the one-dimensional Bessel tails.
+
+**Remark.**  
+The same formula holds, up to exponentially small corrections in the distance to the boundary, on a sufficiently large torus. The matrices \(M_1(\ell;t)\) arise as the restriction of the one-dimensional free-fermion propagator (expressed via the Jacobi–Anger expansion of \(e^{2it\cos k}\)) to a finite interval after the staggered gauge transformation that maps the Néel state to the vacuum of the staggered occupation.

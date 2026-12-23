@@ -1,0 +1,740 @@
+mkdir -p /home/squire/spacetime3d && cd /home/squire/spacetime3d && cat > spacetime3d_experiment.py <<'PYEOF'
+#!/usr/bin/env python3
+"""
+Spacetime experiment, extended to 3D, to infinity, and to interacting fermions.
+
+Models (free fermions are exactly solvable in any dimension; the t-V chain is solved by exact diagonalisation)
+  hopping    H = -sum_<xy> c^dag_x c_y on the hypercubic lattice Z^d   (dispersion -2 sum_a cos k_a)
+  dirac      H(k) = 2 sum_a sin(k_a) alpha_a + m beta                 (lattice Dirac fermion, relativistic near k = 0)
+  t-V chain  H = -t sum (c^dag_i c_{i+1} + h.c.) + V sum n_i n_{i+1}   (interacting spinless fermions, fixed particle number)
+Seeds        the Neel (checkerboard) product state for quenches; the vacuum (filled negative band) for ground states.
+
+Key analytical reduction (verified here against brute force in d = 1, 2, 3 and against exact diagonalisation in d = 1):
+  Neel quench on Z^d, hopping H.  For a box A = prod_a [0, l_a):
+      C_A(t) = (1/2) [ 1 + M_1(l_1) (x) ... (x) M_1(l_d) ],      M_1(l)_{ij} = (-1)^j i^(i-j) J_(i-j)(4t)
+  so the entanglement entropy is  S_A(t) = sum over (i_1..i_d) of H2( (1 + mu_{i_1}...mu_{i_d}) / 2 ),
+  mu = eigenvalues of M_1.  This is exact on the INFINITE lattice (J = Bessel function), in every dimension.
+
+Integrated from Code_Sketch.txt (see the section "generalised free fermions and exact diagonalisation")
+  free_correlation_matrix, fixed_n_basis, tv_hamiltonian, reduced_density_matrix, entanglement_from_rho, compare_free_vs_interacting.
+  Corrections made while integrating:
+    * region default used list(a, b), which raises TypeError; it is list(range(a, b)).
+    * a periodic chain of fermions has the hop across the boundary multiplied by (-1)^(N-1) (the particles it passes); without it the
+      code describes hard-core bosons.  Implemented, and checked against the free correlation matrix.
+    * the free correlation matrix now refuses a degenerate Fermi level (ground state not unique) instead of picking one state silently.
+    * the V = 0 reference that the sketch left as a placeholder is implemented (entropy from the eigenvalues of C_A).
+    * the partial trace is vectorised (group by the configuration of B), the dead first loop is removed, and the many-body basis is a
+      sorted array of bitmasks, which makes the Hamiltonian construction vectorised.
+
+Parts
+  validate     exact diagonalisation (d = 1); brute force on tori (d = 1..3); infinite lattice versus large torus
+  growth       entanglement growth rate: boundary law in d = 1, 2, 3 and up to d = 8; box shapes; dimension estimator
+  cones        causal cone shape: hopping (hypercube) versus Dirac (isotropic ball) in d = 2, 3
+  ground       vacuum entanglement: area law versus Fermi-surface violation, dimension estimator, 1D central charge
+  infinity     infinite time (relaxation exponents), infinite volume (finite-size onset), infinite dimension (d -> 8)
+  modular      entanglement Hamiltonian of an interval versus the Bisognano-Wichmann form, at several fillings
+  interacting  exact diagonalisation of the t-V chain: V = 0 reproduces the free results; entropy and central charge at V > 0
+  report       combine the saved results
+
+Usage      python spacetime3d_experiment.py --part validate growth cones ground infinity modular interacting report
+Needs      numpy, scipy, mpmath.   Results are written to ./spacetime3d_results/*.json
+"""
+import argparse, json, math, os, time
+from functools import reduce
+from itertools import combinations
+import numpy as np
+import scipy.linalg as la
+import scipy.sparse as sp
+from scipy.sparse.linalg import eigsh, expm_multiply
+from scipy.special import jv
+from scipy.optimize import least_squares
+
+OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'spacetime3d_results')
+os.makedirs(OUT, exist_ok=True)
+LN2 = math.log(2.0)
+
+
+def save(name, obj):
+    with open(os.path.join(OUT, name + '.json'), 'w') as f:
+        json.dump(obj, f, indent=1, default=float)
+
+
+def load(name):
+    with open(os.path.join(OUT, name + '.json')) as f:
+        return json.load(f)
+
+
+def H2(lam):
+    lam = np.clip(lam, 1e-300, 1 - 1e-16)
+    return -(lam * np.log(lam) + (1 - lam) * np.log(1 - lam))
+
+
+def deficit(x):
+    """ln 2 - H2((1+x)/2), accurate for small |x|."""
+    x = np.clip(x, -1 + 1e-16, 1 - 1e-16)
+    return 0.5 * ((1 + x) * np.log1p(x) + (1 - x) * np.log1p(-x))
+
+
+# =============================================================== generalised free fermions and exact diagonalisation
+# (integrated from Code_Sketch.txt, with the corrections listed in the module docstring)
+def chain_hamiltonian(L, hoppings=None, bc='open'):
+    """Single-particle Hamiltonian of a 1D tight-binding chain; hoppings[d] = t_d for distance d (default nearest neighbour, t = 1)."""
+    if hoppings is None:
+        hoppings = {1: 1.0}
+    H = np.zeros((L, L))
+    for d, t in hoppings.items():
+        if d >= L:
+            continue
+        for i in range(L - d):
+            H[i, i + d] += -t; H[i + d, i] += -t
+        if bc == 'periodic':
+            for i in range(L - d, L):
+                j = (i + d) % L
+                H[i, j] += -t; H[j, i] += -t            # for L = 2 d the two paths around the ring both count
+    return H
+
+
+def free_correlation_matrix(L, filling=0.5, hoppings=None, bc='open', N=None):
+    """C_ij = <c_i^dag c_j> for the ground state of a free-fermion chain with N = round(filling L) particles.
+    Raises ValueError if the Fermi level is degenerate (the ground state is then not unique)."""
+    H = chain_hamiltonian(L, hoppings, bc)
+    evals, evecs = np.linalg.eigh(H)
+    N = int(round(filling * L)) if N is None else int(N)
+    if 0 < N < L and evals[N] - evals[N - 1] < 1e-9:
+        raise ValueError(f'degenerate Fermi level for L = {L}, N = {N} ({bc} boundary conditions): the ground state is not unique; '
+                         'use open boundary conditions or a closed shell')
+    C = evecs[:, :N].conj() @ evecs[:, :N].T
+    return C.real, float(np.sum(evals[:N]))
+
+
+def free_block_entropy(C, region):
+    region = list(region)
+    return float(np.sum(H2(np.linalg.eigvalsh(C[np.ix_(region, region)]))))
+
+
+def fixed_n_basis(L, N):
+    """Sorted array of occupation bitmasks (bit i = site i occupied) with exactly N particles on L sites."""
+    masks = np.fromiter((sum(1 << i for i in c) for c in combinations(range(L), N)), dtype=np.int64)
+    masks.sort()
+    return masks
+
+
+def tv_hamiltonian(L, N, t=1.0, V=0.0, bc='open'):
+    """Sparse Hamiltonian of the spinless t-V chain in the sector with N fermions:
+         H = -t sum_<ij> (c^dag_i c_j + h.c.) + V sum_<ij> n_i n_j.
+    Fermionic sign: the hop across the boundary of a periodic chain passes the other N - 1 particles and picks up (-1)^(N-1)."""
+    masks = fixed_n_basis(L, N)
+    dim = len(masks)
+    rows, cols, data = [], [], []
+    diag = np.zeros(dim)
+    nbonds = L if bc == 'periodic' else L - 1
+    for i in range(nbonds):
+        j = (i + 1) % L
+        bi = (masks >> i) & 1
+        bj = (masks >> j) & 1
+        src = np.nonzero(bi ^ bj)[0]                              # exactly one of the two sites occupied
+        tgt = np.searchsorted(masks, masks[src] ^ ((1 << i) | (1 << j)))
+        sign = (-1.0) ** (N - 1) if (bc == 'periodic' and i == L - 1 and L > 2) else 1.0
+        rows.append(src); cols.append(tgt); data.append(np.full(len(src), -t * sign))
+        diag += V * (bi & bj)
+    H = sp.csr_matrix((np.concatenate(data), (np.concatenate(rows), np.concatenate(cols))), shape=(dim, dim)) + sp.diags(diag)
+    assert abs(H - H.T).max() < 1e-12, 'Hamiltonian is not symmetric'
+    return H, masks
+
+
+def ground_state(H):
+    if H.shape[0] < 600:
+        w, v = np.linalg.eigh(H.toarray())
+        return float(w[0]), v[:, 0]
+    w, v = eigsh(H, k=1, which='SA')
+    return float(w[0]), v[:, 0]
+
+
+def reduced_density_matrix(psi, masks, L, region):
+    """rho_A for a pure state given in the fixed-N basis (all particle-number sectors of A appear).
+    Group the amplitudes by the configuration of B: Psi[a, b] = amplitude, rho_A = Psi Psi^dagger.  Because N is fixed, N_A is fixed within
+    each B configuration, so the fermionic reordering sign is common to the whole group and drops out; this holds for any region."""
+    region = list(region)
+    masks = np.asarray(masks)
+    mask_A = np.zeros(len(masks), dtype=np.int64)
+    for bit, site in enumerate(region):
+        mask_A |= ((masks >> site) & 1) << bit
+    region_bits = sum(1 << s for s in region)
+    mask_B = masks & ~np.int64(region_bits)
+    uB, inv = np.unique(mask_B, return_inverse=True)
+    Psi = np.zeros((1 << len(region), len(uB)), dtype=complex)
+    Psi[mask_A, inv] = psi                                        # every (config_A, config_B) pair occurs at most once
+    rho = Psi @ Psi.conj().T
+    return (rho + rho.conj().T) / 2
+
+
+def entanglement_from_rho(rho, tol=1e-12):
+    """von Neumann entropy and entanglement spectrum (descending) of a density matrix."""
+    ev = np.linalg.eigvalsh(rho)
+    ev = ev[ev > tol]
+    ev = ev / ev.sum()
+    return float(-np.sum(ev * np.log(ev))), np.sort(ev)[::-1]
+
+
+def neel_state(masks, L):
+    target = sum(1 << i for i in range(0, L, 2))
+    psi = np.zeros(len(masks), dtype=complex)
+    psi[np.searchsorted(masks, target)] = 1.0
+    return psi
+
+
+def evolve_state(H, psi, t):
+    return expm_multiply(-1j * t * H.tocsc(), psi)
+
+
+def compare_free_vs_interacting(L=12, N=6, V_values=(0.0, 0.5, 1.0, 2.0), region=None, bc='open', verbose=True):
+    """Ground-state entropy of a block versus the interaction V.  At V = 0 the exact diagonalisation must reproduce the free result."""
+    if region is None:
+        region = list(range(L // 3, 2 * L // 3))
+    region = list(region)
+    C, E_free = free_correlation_matrix(L, filling=N / L, bc=bc, N=N)
+    S_free = free_block_entropy(C, region)
+    results = []
+    for V in V_values:
+        H, masks = tv_hamiltonian(L, N, t=1.0, V=V, bc=bc)
+        E0, psi = ground_state(H)
+        S, spec = entanglement_from_rho(reduced_density_matrix(psi, masks, L, region))
+        row = dict(V=V, S=S, E0=E0, spectrum=spec[:10].tolist())
+        if V == 0.0:
+            row.update(S_free=S_free, E_free=E_free, diff_S=abs(S - S_free), diff_E=abs(E0 - E_free))
+        results.append(row)
+        if verbose:
+            extra = f"  (free: S = {S_free:.12f}, E = {E_free:.12f}; differences {row['diff_S']:.1e}, {row['diff_E']:.1e})" if V == 0.0 else ''
+            print(f"V = {V:4.1f}  S_A = {S:.6f}  E0 = {E0:.6f}{extra}")
+    return results
+
+
+# =============================================================== the exact reduction
+def M1_infinite(ell, t):
+    i = np.arange(ell)[:, None]; j = np.arange(ell)[None, :]
+    return ((-1.0) ** j) * (1j ** (i - j)) * jv(i - j, 4 * t)
+
+
+def M1_torus(L, ell, t):
+    q = 2 * np.pi * np.arange(L) / L
+    x = np.arange(L)
+    u = (np.exp(1j * np.outer(x, q)) * np.exp(2j * np.cos(q) * t)) @ np.exp(-1j * np.outer(q, x)) / L
+    ub = u[:ell, :]
+    return (ub * ((-1.0) ** np.arange(L))) @ ub.conj().T
+
+
+def mus(ell, t):
+    return np.linalg.eigvalsh(M1_infinite(ell, t))
+
+
+def box_entropy(ells, t):
+    """Exact entropy of the box prod [0, l_a) after the Neel quench on the infinite lattice Z^d."""
+    prod = np.array([1.0])
+    for l in ells:
+        prod = np.multiply.outer(prod, mus(l, t)).ravel()
+    return float(np.sum(H2(0.5 * (1 + prod))))
+
+
+def box_deficit(ells, t):
+    prod = np.array([1.0])
+    for l in ells:
+        prod = np.multiply.outer(prod, mus(l, t)).ravel()
+    return float(np.sum(deficit(prod)))
+
+
+def qp_box_entropy(ells, t, Nk=20000):
+    """Quasiparticle prediction S = ln2 [ prod l_a - prod_a f_a(t) ],  f_a(t) = int dk/2pi (l_a - 4 t |sin k|)_+ ."""
+    k = np.linspace(-math.pi, math.pi, Nk, endpoint=False) + math.pi / Nk
+    f = [np.mean(np.maximum(l - 4 * t * np.abs(np.sin(k)), 0.0)) for l in ells]
+    return LN2 * (np.prod(ells) - np.prod(f))
+
+
+# =============================================================== part: validate
+def part_validate():
+    res = {}
+    # (1) exact diagonalisation: open chain of 10 spinless fermions, Neel state, block of first 3 sites
+    N, l = 10, 3
+    dim = 2 ** N
+
+    def cdag(j):
+        M = np.zeros((dim, dim))
+        for s in range(dim):
+            if not (s >> j) & 1:
+                M[s | (1 << j), s] = 1.0     # JW strings cancel in nearest-neighbour hopping on an open chain
+        return M
+    H = np.zeros((dim, dim))
+    for j in range(N - 1):
+        T = cdag(j) @ cdag(j + 1).T
+        H -= T + T.T
+    neel = sum(1 << j for j in range(0, N, 2))
+    psi0 = np.zeros(dim); psi0[neel] = 1
+    h1 = -(np.eye(N, k=1) + np.eye(N, k=-1))
+    ed_diffs = []
+    for t in [0.4, 1.1, 2.3]:
+        psi = la.expm(-1j * H * t) @ psi0
+        M = psi.reshape(2 ** (N - l), 2 ** l)
+        s = la.svdvals(M) ** 2; s = s[s > 1e-14]
+        s_ed = float(-np.sum(s * np.log(s)))
+        U = la.expm(-1j * h1 * t)
+        occ = np.arange(0, N, 2)
+        C = U[:l, :][:, occ] @ U[:l, :][:, occ].conj().T
+        s_cm = float(np.sum(H2(np.linalg.eigvalsh(C))))
+        ed_diffs.append(abs(s_ed - s_cm))
+    res['ed_max_diff'] = max(ed_diffs)
+    print(f'exact diagonalisation (open chain, 10 sites, block of 3): max |S_ED - S_correlation-matrix| = {max(ed_diffs):.1e}')
+    # (2) brute force on tori versus the reduction (torus matrix)
+    def brute(L, d, ell, t):
+        q = 2 * np.pi * np.arange(L) / L; x = np.arange(L)
+        u = (np.exp(1j * np.outer(x, q)) * np.exp(2j * np.cos(q) * t)) @ np.exp(-1j * np.outer(q, x)) / L
+        ub = u[:ell, :]
+        U = reduce(np.kron, [ub] * d)
+        idx = np.indices((L,) * d).reshape(d, -1).sum(axis=0)
+        occ = (idx % 2 == 0)
+        return float(np.sum(H2(np.linalg.eigvalsh(U[:, occ] @ U[:, occ].conj().T))))
+    rows = []
+    for d, L, ell, t in [(1, 24, 5, 1.3), (2, 12, 3, 1.1), (2, 16, 4, 1.9), (3, 8, 2, 0.9), (3, 10, 3, 1.4)]:
+        m = np.linalg.eigvalsh(M1_torus(L, ell, t))
+        prod = reduce(np.multiply.outer, [m] * d).ravel()
+        s_red = float(np.sum(H2(0.5 * (1 + prod))))
+        rows.append(dict(d=d, L=L, ell=ell, t=t, brute=brute(L, d, ell, t), reduction=s_red))
+        rows[-1]['diff'] = abs(rows[-1]['brute'] - s_red)
+        print(f"brute force vs reduction, d = {d}, L = {L}, l = {ell}, t = {t}: {rows[-1]['brute']:.10f} vs {s_red:.10f} (diff {rows[-1]['diff']:.1e})")
+    res['brute'] = rows
+    # (3) infinite lattice versus a large torus
+    inf_rows = []
+    for d, L, ell, t in [(1, 200, 8, 6.0), (2, 100, 6, 5.0), (3, 48, 4, 3.0)]:
+        m_t = np.linalg.eigvalsh(M1_torus(L, ell, t))
+        s_t = float(np.sum(H2(0.5 * (1 + reduce(np.multiply.outer, [m_t] * d).ravel()))))
+        s_i = box_entropy([ell] * d, t)
+        inf_rows.append(dict(d=d, L=L, ell=ell, t=t, torus=s_t, infinite=s_i, diff=abs(s_t - s_i)))
+        print(f"infinite lattice vs torus L = {L}, d = {d}, l = {ell}, t = {t}: diff {abs(s_t - s_i):.1e}")
+    res['infinite_vs_torus'] = inf_rows
+    # (4) |mu| <= 1 and hermiticity of M1
+    worst = 0.0
+    for l_ in [5, 20, 60]:
+        for t in [0.3, 3, 30]:
+            M = M1_infinite(l_, t)
+            worst = max(worst, np.abs(M - M.conj().T).max(), max(0, np.abs(np.linalg.eigvalsh(M)).max() - 1))
+    res['M1_violation'] = worst
+    print(f'M1 hermitian and |mu| <= 1: worst violation {worst:.1e}')
+    save('validate', res)
+
+
+# =============================================================== part: growth
+def part_growth():
+    out = dict(fits=[], boxes=[], dims=[], estimator=[])
+    a_exp = 8 / math.pi
+    # (1) cubes in d = 1, 2, 3: fit the effective boundary speed a in S = ln2 [ l^d - (l - a t)^d ]
+    for d, ells in [(1, [20, 40, 80]), (2, [12, 24, 48]), (3, [8, 12, 16])]:
+        for ell in ells:
+            ts = np.linspace(0.0, 0.5 * ell / 4.0 * 2, 40)
+            ts = ts[ts <= ell / 4.0]
+            S = np.array([box_entropy([ell] * d, t) for t in ts])
+            Sqp = np.array([qp_box_entropy([ell] * d, t) for t in ts])
+            win = (ts >= 2.0) & (ts <= 0.2 * ell)
+            fit = least_squares(lambda p: (ell ** d - np.maximum(ell - p[0] * ts[win], 0) ** d) * LN2 - S[win], [2.5])
+            a_fit = float(fit.x[0])
+            dev = float(np.max(np.abs(S[ts >= 2.0] / Sqp[ts >= 2.0] - 1)))
+            t_late = 4.0 * ell
+            S_late = box_entropy([ell] * d, t_late)
+            row = dict(d=d, ell=ell, a_fit=a_fit, a_expected=a_exp, coeff=LN2 * a_fit / 2, coeff_expected=4 * LN2 / math.pi,
+                       max_dev_curve=dev, S_late_over_vol_ln2=S_late / (ell ** d * LN2), t_late=t_late)
+            out['fits'].append(row)
+            print(f"d = {d}, l = {ell}: boundary speed a = {a_fit:.4f} (8/pi = {a_exp:.4f}); entropy per unit boundary area per unit time = {row['coeff']:.4f} (4 ln2/pi = {row['coeff_expected']:.4f}); "
+                  f"curve vs quasiparticle max deviation {dev:.3f}; S(t = 4l)/(l^d ln2) = {row['S_late_over_vol_ln2']:.4f}")
+    # (2) boxes in d = 3: entropy follows the quasiparticle curve, which is built from the boundary of the box
+    for ells in [(8, 12, 16), (6, 6, 24), (4, 16, 20), (10, 10, 10), (24, 32, 40), (32, 32, 32)]:
+        A = 2 * (ells[0] * ells[1] + ells[1] * ells[2] + ells[0] * ells[2])
+        devs = {}
+        for t in [1.5, 3.0, 6.0]:
+            devs[t] = box_entropy(list(ells), t) / qp_box_entropy(list(ells), t)
+        out['boxes'].append(dict(ells=list(ells), area=A, ratio_exact_over_qp={str(k): v for k, v in devs.items()}))
+        print(f"box {ells}: boundary area {A}; exact / quasiparticle entropy at t = 1.5, 3, 6: " + ', '.join(f"{v:.3f}" for v in devs.values()))
+    # (3) infinite dimension: d up to 8 with small boxes
+    for d in [1, 2, 3, 4, 5, 6, 7, 8]:
+        ell = 4 if d <= 6 else 3
+        ts = np.linspace(0.0, ell / 4.0, 15)
+        S = np.array([box_entropy([ell] * d, t) for t in ts])
+        win = ts >= 0.2
+        fit = least_squares(lambda p: (ell ** d - np.maximum(ell - p[0] * ts[win], 0) ** d) * LN2 - S[win], [2.5])
+        S_late = box_entropy([ell] * d, 40.0)
+        Sq = np.array([qp_box_entropy([ell] * d, t) for t in ts[win]])
+        dev = float(np.max(np.abs(S[win] / Sq - 1)))
+        out['dims'].append(dict(d=d, ell=ell, a_fit=float(fit.x[0]), max_dev_qp=dev, S_late_over_vol_ln2=S_late / (ell ** d * LN2), n_eig=ell ** d))
+        print(f"d = {d}, l = {ell} ({ell ** d} eigenvalue products): fitted boundary speed a = {fit.x[0]:.4f}; max |S/S_qp - 1| = {dev:.3f}; S(t = 40)/(l^d ln2) = {S_late / (ell ** d * LN2):.5f}")
+    # (4) dimension estimator from the growth: at fixed t, S ~ l^(d-1) for l much larger than the front
+    for d, ells in [(1, [64, 128, 256, 512]), (2, [64, 128, 256, 512]), (3, [32, 64, 128, 192])]:
+        t = 2.0
+        S = np.array([box_entropy([l] * d, t) for l in ells])
+        expo_all = float(np.polyfit(np.log(ells), np.log(S), 1)[0])
+        expo_last = float(np.log(S[-1] / S[-2]) / np.log(ells[-1] / ells[-2]))
+        out['estimator'].append(dict(d=d, ells=ells, S=S.tolist(), exponent_all=expo_all, exponent_last=expo_last, d_estimate=expo_last + 1))
+        print(f"dimension estimator from growth (t = 2): d = {d}: exponent between the two largest blocks {expo_last:.3f} (all blocks {expo_all:.3f}), so d = 1 + exponent = {expo_last + 1:.3f}")
+    save('growth', out)
+
+
+# =============================================================== part: cones
+def dirac_alphas(d):
+    sx = np.array([[0, 1], [1, 0]], complex); sy = np.array([[0, -1j], [1j, 0]]); sz = np.array([[1, 0], [0, -1]], complex); tx = sx
+    if d == 1:
+        return [sx]
+    if d == 2:
+        return [sx, sy]
+    return [np.kron(tx, sx), np.kron(tx, sy), np.kron(tx, sz)]
+
+
+def dirac_front_amplitude(d, L, t):
+    """A(r) = sqrt(|c|^2 + sum_a |s_a|^2) for U(r,t) = c(r) 1 - i sum_a s_a(r) alpha_a (massless lattice Dirac fermion)."""
+    ks = (np.arange(L) + 0.5) * 2 * np.pi / L - np.pi                      # antiperiodic grid avoids the zero modes
+    grids = np.meshgrid(*([ks] * d), indexing='ij')
+    sins = [np.sin(g) for g in grids]
+    eps = 2 * np.sqrt(sum(s ** 2 for s in sins))
+    c_k = np.cos(eps * t)
+    sinc = t * np.sinc(eps * t / np.pi)                                    # sin(eps t)/eps
+    comps = [c_k] + [-1j * 2 * s * sinc for s in sins]
+    amp2 = 0.0
+    axes = tuple(range(d))
+    for comp in comps:
+        r = np.fft.ifftn(comp, axes=axes) * 1.0
+        amp2 = amp2 + np.abs(r) ** 2
+    return np.sqrt(amp2)
+
+
+def hopping_front_amplitude(d, L, t):
+    """A(r) = prod_a |J_{r_a}(2t)| for the hopping model (r in FFT order, signed)."""
+    idx = np.arange(L)
+    signed = np.where(idx <= L // 2, idx, idx - L)
+    j = np.abs(jv(signed, 2 * t))
+    return reduce(np.multiply.outer, [j] * d)
+
+
+def ray_front(amp, direction, L, thr_rel):
+    """Euclidean radius of the farthest lattice point s * direction whose amplitude exceeds thr_rel times the global maximum."""
+    smax = L // 2 - 1
+    ss = np.arange(1, smax + 1)
+    idx = tuple((ss[:, None] * np.array(direction)[None, :] % L).T)
+    vals = amp[idx]
+    ok = np.nonzero(vals > thr_rel * amp.max())[0]
+    return float((ss[ok[-1]] if len(ok) else 0) * np.linalg.norm(direction))
+
+
+def analytic_speed(model, d, direction):
+    """Maximal group velocity along the unit direction n: sup_k grad(eps) . n  (hopping: closed form; Dirac: numerical supremum on a dense grid)."""
+    n = np.array(direction, float); n /= np.linalg.norm(n)
+    if model == 'hopping':
+        return float(2 * np.sum(np.abs(n)))
+    M = 1500 if d == 2 else 110
+    ks = (np.arange(M) + 0.5) * 2 * np.pi / M - np.pi
+    grids = np.meshgrid(*([ks] * d), indexing='ij')
+    s2 = sum(np.sin(g) ** 2 for g in grids) + 1e-300
+    v = sum(n[a] * 2 * np.sin(grids[a]) * np.cos(grids[a]) / np.sqrt(s2) for a in range(d))
+    return float(np.max(v))
+
+
+def part_cones():
+    out = []
+    times_by_d = {2: [8.0, 12.0, 16.0, 20.0, 24.0], 3: [6.0, 9.0, 12.0, 15.0, 18.0]}
+    dirs = {2: {'axis (1,0)': (1, 0), '(3,1)': (3, 1), '(2,1)': (2, 1), 'diagonal (1,1)': (1, 1)},
+            3: {'axis (1,0,0)': (1, 0, 0), 'face diagonal (1,1,0)': (1, 1, 0), 'body diagonal (1,1,1)': (1, 1, 1)}}
+    for d in [2, 3]:
+        L = 400 if d == 2 else 96
+        times = times_by_d[d]
+        amps = {('hopping', t): hopping_front_amplitude(d, L, t) for t in times}
+        amps.update({('dirac', t): dirac_front_amplitude(d, L, t) for t in times})
+        for model in ['hopping', 'dirac']:
+            for thr in [1e-2, 1e-3]:
+                for name, dr in dirs[d].items():
+                    R = [ray_front(amps[(model, t)], dr, L, thr) for t in times]
+                    sp_ = float(np.polyfit(times, R, 1)[0])
+                    out.append(dict(model=model, d=d, direction=name, thr_rel=thr, times=times, R=R, speed=sp_, analytic=analytic_speed(model, d, dr)))
+    save('cones', out)
+    for d in [2, 3]:
+        for model in ['hopping', 'dirac']:
+            for thr in [1e-2, 1e-3]:
+                rows = [r for r in out if r['model'] == model and r['d'] == d and r['thr_rel'] == thr]
+                speeds = {r['direction']: r['speed'] for r in rows}
+                an = {r['direction']: r['analytic'] for r in rows}
+                print(f"d = {d}, {model}, threshold {thr:g} x max: front speeds " + ', '.join(f"{k}: {v:.3f}" for k, v in speeds.items()) + f"; anisotropy max/min = {max(speeds.values()) / min(speeds.values()):.3f}; "
+                      f"analytic sup of group velocity: " + ', '.join(f"{v:.3f}" for v in an.values()) + f" (anisotropy {max(an.values()) / min(an.values()):.3f})")
+
+
+# =============================================================== part: ground
+def dirac_P_minus(d, L, m, shift=True):
+    ks = (np.arange(L) + (0.5 if shift else 0)) * 2 * np.pi / L - np.pi
+    grids = np.meshgrid(*([ks] * d), indexing='ij')
+    al = dirac_alphas(d)
+    n = al[0].shape[0]
+    if d == 3:
+        beta = np.kron(np.diag([1, -1]).astype(complex), np.eye(2))
+    else:
+        beta = np.array([[1, 0], [0, -1]], complex)
+    shape = grids[0].shape
+    H = np.zeros(shape + (n, n), complex)
+    for g, a in zip(grids, al):
+        H += 2 * np.sin(g)[..., None, None] * a
+    H += m * beta
+    eps = np.sqrt(sum((2 * np.sin(g)) ** 2 for g in grids) + m * m)
+    eps = np.where(eps < 1e-12, 1e-12, eps)
+    P = 0.5 * (np.eye(n) - H / eps[..., None, None])
+    return P, n
+
+
+def corr_block(P, d, L, n, ell, shift=True):
+    """Block correlation matrix B[(i,a),(j,b)] = C_{ab}(r_i - r_j) with C(r) = (1/L^d) sum_k e^{ik r} P(k)  (half-step phase included)."""
+    axes = tuple(range(d))
+    C = np.fft.ifftn(P, axes=axes)
+    pos = np.indices((ell,) * d).reshape(d, -1).T
+    diff = pos[:, None, :] - pos[None, :, :]
+    idx = tuple(diff[..., a] % L for a in range(d))
+    blocks = C[idx]
+    if shift:
+        phase = np.exp(1j * (-np.pi) * diff.sum(axis=-1) + 1j * (np.pi / L) * diff.sum(axis=-1))
+        blocks = blocks * phase[..., None, None]
+    nb = pos.shape[0]
+    B = blocks.transpose(0, 2, 1, 3).reshape(nb * n, nb * n)
+    return (B + B.conj().T) / 2
+
+
+def entropy_of(B):
+    return float(np.sum(H2(np.linalg.eigvalsh(B))))
+
+
+def part_ground():
+    out = dict(dirac_massive=[], dirac_massless_1d=None, fermi_sea=None)
+    for d, L, ells in [(1, 512, [2, 4, 8, 16, 32]), (2, 96, [2, 4, 6, 8, 12, 16]), (3, 32, [2, 3, 4, 5, 6])]:
+        P, n = dirac_P_minus(d, L, 1.0)
+        S = [entropy_of(corr_block(P, d, L, n, l_)) for l_ in ells]
+        x = np.array(ells, float) ** (d - 1)
+        p = np.polyfit(x, S, 1)
+        r2 = float(np.corrcoef(x, S)[0, 1] ** 2) if d > 1 else float('nan')
+        ratio = [S[i + 1] / S[i] for i in range(len(S) - 1)]
+        out['dirac_massive'].append(dict(d=d, L=L, ells=ells, S=S, area_slope=float(p[0]), intercept=float(p[1]), r2_area=r2, ratios=ratio))
+        print(f"massive Dirac vacuum (m = 1), d = {d}: S(l) = {np.round(S, 4).tolist()}; fit S = {p[0]:.4f} l^{d - 1} + {p[1]:.4f}, R2 = {r2:.6f}")
+    L = 1024
+    P, n = dirac_P_minus(1, L, 0.0)
+    ells = [4, 8, 16, 32, 64, 128]
+    S = [entropy_of(corr_block(P, 1, L, n, l_)) for l_ in ells]
+    x = [math.log(L / math.pi * math.sin(math.pi * l_ / L)) for l_ in ells]
+    p = np.polyfit(x, S, 1)
+    out['dirac_massless_1d'] = dict(ells=ells, S=S, slope=float(p[0]), c_fit=float(3 * p[0]))
+    print(f"massless lattice Dirac chain: S = (c/3) ln[(L/pi) sin(pi l/L)] + const, fitted c = {3 * p[0]:.4f} (two Dirac points: c = 2)")
+    L = 160
+    ks = (np.arange(L) + 0.5) * 2 * np.pi / L - np.pi
+    kx, ky = np.meshgrid(ks, ks, indexing='ij')
+    eps = -2 * (np.cos(kx) + np.cos(ky))
+    P = (eps < 0).astype(complex)[..., None, None]
+    ells = [4, 6, 8, 12, 16, 24]
+    S = [entropy_of(corr_block(P, 2, L, 1, l_)) for l_ in ells]
+    per_len = [s / l_ for s, l_ in zip(S, ells)]
+    p = np.polyfit(np.log(ells), per_len, 1)
+    r2 = float(np.corrcoef(np.log(ells), per_len)[0, 1] ** 2)
+    out['fermi_sea'] = dict(ells=ells, S=S, S_per_len=per_len, slope_vs_log=float(p[0]), r2=r2)
+    print(f"2D Fermi sea (half filling): S/l = {np.round(per_len, 4).tolist()} grows like ln l with slope {p[0]:.4f} (R2 {r2:.4f}); the Dirac vacuum S/l converges to a constant")
+    save('ground', out)
+
+
+# =============================================================== part: infinity
+def part_infinity():
+    out = dict(relaxation=[], onset=[], volume=[])
+    ts = np.array([100.0, 200.0, 400.0, 800.0, 1600.0])
+    for d in [1, 2, 3]:
+        env = np.array([np.max(np.abs(jv(0, 4 * np.linspace(t, 1.2 * t, 4001))) ** d) for t in ts])
+        p_env = float(np.polyfit(np.log(ts), np.log(env), 1)[0])
+        dfc = np.array([box_deficit([8] * d, t) for t in ts])
+        p_def = float(np.polyfit(np.log(ts), np.log(dfc), 1)[0])
+        out['relaxation'].append(dict(d=d, envelope_exponent=p_env, deficit_exponent=p_def, deficit=dfc.tolist()))
+        print(f"d = {d}: staggered-density envelope decays as t^{p_env:.3f} (theory -d/2 = {-d / 2}); entropy deficit of an 8^{d} block decays as t^{p_def:.3f} (theory -d: deficit = (1/2)(Tr M1^2)^d and Tr M1^2 ~ 1/t)")
+    for L in [40, 80, 160]:
+        ell = 8
+        first = None
+        for t in np.arange(0.5, L / 2, 0.25):
+            m_t = np.linalg.eigvalsh(M1_torus(L, ell, t)); s_t = float(np.sum(H2(0.5 * (1 + m_t))))
+            if abs(s_t - box_entropy([ell], t)) > 1e-8:
+                first = float(t); break
+        out['onset'].append(dict(L=L, ell=ell, t_onset=first, nominal=(L - ell) / 4.0, ratio=first / ((L - ell) / 4.0)))
+        print(f"1D torus L = {L}: first time the torus entropy differs from the infinite lattice by more than 1e-8: t = {first} (nominal wrap time (L - l)/4 = {(L - ell) / 4.0}; ratio {first / ((L - ell) / 4.0):.2f})")
+    for d in [1, 2, 3]:
+        sizes = []
+        for t in [8.0, 16.0, 32.0]:
+            R = int(4 * t * 1.15)
+            j = np.abs(jv(np.arange(0, R + 1), 4 * t))
+            full = np.concatenate([j[:0:-1], j])
+            reg = reduce(np.multiply.outer, [full] * d)
+            sizes.append(int(np.sum(reg > 1e-6)))
+        expo = float(np.polyfit(np.log([8, 16, 32]), np.log(sizes), 1)[0])
+        out['volume'].append(dict(d=d, sizes=sizes, exponent=expo))
+        print(f"d = {d}: number of sites correlated with the origin at t = 8, 16, 32: {sizes}; growth exponent {expo:.3f} (theory d = {d})")
+    save('infinity', out)
+
+
+# =============================================================== part: modular
+def part_modular():
+    """Entanglement Hamiltonian K = ln[(1-C)/C] of an interval in the chain at filling nu (k_F = pi nu), in 80-digit arithmetic
+    (the entanglement spectrum spans +-60, far beyond double precision), against the Bisognano-Wichmann form
+    pi x (l - x) / (l sin k_F)  [local Fermi velocity v_F = 2 sin k_F].  The generalised free_correlation_matrix is cross-checked
+    against the closed form for a periodic chain with a closed shell (Dirichlet kernel)."""
+    import mpmath as mp
+    mp.mp.dps = 80
+    out = dict(rows=[], kernel_check=None)
+    # cross-check of free_correlation_matrix against the exact Dirichlet kernel  C_ij = sin(pi N d/L) / (L sin(pi d/L))
+    L_chk, N_chk = 120, 41
+    Cf, _ = free_correlation_matrix(L_chk, filling=N_chk / L_chk, bc='periodic', N=N_chk)
+    dd = np.arange(L_chk)[:, None] - np.arange(L_chk)[None, :]
+    with np.errstate(all='ignore'):
+        Cex = np.where(dd == 0, N_chk / L_chk, np.sin(np.pi * N_chk * dd / L_chk) / (L_chk * np.sin(np.pi * dd / L_chk)))
+    out['kernel_check'] = float(np.abs(Cf - Cex).max())
+    print(f"free_correlation_matrix (periodic, L = {L_chk}, N = {N_chk}) versus the Dirichlet kernel: max difference {out['kernel_check']:.1e}")
+    for nu in [0.5, 0.35, 0.2]:
+        kF = math.pi * nu
+        for ell in ([12, 24, 40] if nu == 0.5 else [24]):
+            C = mp.matrix(ell, ell)
+            for i in range(ell):
+                for j in range(ell):
+                    C[i, j] = mp.mpf(nu) if i == j else mp.sin(kF * (i - j)) / (mp.pi * (i - j))
+            w, V = mp.eigsy(C)
+            lam = mp.matrix(ell, ell)
+            for i in range(ell):
+                lam[i, i] = mp.log((1 - w[i]) / w[i])
+            K = V * lam * V.T
+            hop = np.array([float(K[j, j + 1]) for j in range(ell - 1)])
+            bw = np.array([math.pi * (j + 1) * (ell - (j + 1)) / (ell * math.sin(kF)) for j in range(ell - 1)])
+            mid = slice(ell // 5, ell - ell // 5 - 1)
+            ratio = np.abs(hop[mid]) / bw[mid]
+            spectrum_max = float(max(abs(mp.log((1 - x) / x)) for x in w))
+            out['rows'].append(dict(filling=nu, ell=ell, ratio_median=float(np.median(ratio)), ratio_min=float(ratio.min()), ratio_max=float(ratio.max()), max_entanglement_energy=spectrum_max))
+            print(f"filling {nu}, interval of {ell} sites: |K_(i,i+1)| / [pi x (l-x) / (l sin k_F)] in the middle: median {np.median(ratio):.4f}, range {ratio.min():.4f} to {ratio.max():.4f}; largest entanglement energy {spectrum_max:.1f}")
+    save('modular', out)
+
+
+# =============================================================== part: interacting (exact diagonalisation of the t-V chain)
+def central_charge_open(Svals, ells, L):
+    """Fit S(l) = (c/6) ln[(2L/pi) sin(pi l/L)] + const for a block of l sites at the edge of an open chain (even l only)."""
+    x = [math.log(2 * L / math.pi * math.sin(math.pi * l_ / L)) for l_ in ells]
+    p = np.polyfit(x, Svals, 1)
+    return float(6 * p[0])
+
+
+def part_interacting():
+    out = dict()
+    # (1) V = 0: exact diagonalisation reproduces the free correlation-matrix entropy and energy
+    rows = []
+    for L, N, bc, region in [(12, 6, 'open', range(4, 8)), (14, 7, 'open', range(5, 9)), (12, 7, 'periodic', range(3, 7)), (13, 7, 'periodic', range(2, 6))]:
+        r = compare_free_vs_interacting(L, N, V_values=(0.0,), region=list(region), bc=bc, verbose=False)[0]
+        rows.append(dict(L=L, N=N, bc=bc, region=list(region), S=r['S'], S_free=r['S_free'], diff_S=r['diff_S'], diff_E=r['diff_E']))
+        print(f"V = 0, {bc} chain L = {L}, N = {N}, block {list(region)}: S_ED = {r['S']:.12f}, S_free = {r['S_free']:.12f} (diff {r['diff_S']:.1e}); ground energy diff {r['diff_E']:.1e}")
+    out['v0'] = rows
+    # degenerate Fermi level is refused
+    try:
+        free_correlation_matrix(12, filling=0.5, bc='periodic')
+        out['degenerate_guard'] = False
+    except ValueError:
+        out['degenerate_guard'] = True
+    print(f"degenerate Fermi level (periodic, L = 12, N = 6) refused by free_correlation_matrix: {out['degenerate_guard']}")
+    # (2) quench validation: Neel state, time-evolved state through the same reduced_density_matrix, middle block of an open chain
+    L, N = 12, 6
+    H, masks = tv_hamiltonian(L, N, V=0.0)
+    psi0 = neel_state(masks, L)
+    h1 = chain_hamiltonian(L)
+    occ = np.arange(0, L, 2)
+    region = list(range(4, 8))
+    qrows = []
+    for t in [0.7, 1.9, 3.1]:
+        psi = evolve_state(H, psi0, t)
+        S_ed, _ = entanglement_from_rho(reduced_density_matrix(psi, masks, L, region))
+        U = la.expm(-1j * h1 * t)
+        C = U[:, occ] @ U[:, occ].conj().T
+        S_cm = free_block_entropy(C, region)
+        qrows.append(dict(t=t, S_ed=S_ed, S_cm=S_cm, diff=abs(S_ed - S_cm)))
+        print(f"Neel quench (V = 0), L = 12, middle block {region}, t = {t}: S_ED = {S_ed:.12f}, correlation matrix {S_cm:.12f}, diff {abs(S_ed - S_cm):.1e}")
+    out['quench_v0'] = qrows
+    # interacting quench: entropy growth at V = 1 and V = 2 from the same Neel state
+    iq = []
+    for V in [0.0, 1.0, 2.0]:
+        Hv, m_ = tv_hamiltonian(L, N, V=V)
+        row = []
+        for t in [0.5, 1.0, 2.0, 3.0]:
+            psi = evolve_state(Hv, psi0, t)
+            row.append(entanglement_from_rho(reduced_density_matrix(psi, m_, L, region))[0])
+        iq.append(dict(V=V, S=row))
+        print(f"Neel quench, L = 12, block {region}: V = {V}: S(t = 0.5, 1, 2, 3) = {np.round(row, 4).tolist()}")
+    out['quench_interacting'] = iq
+    # (3) ground-state entropy versus V
+    res = compare_free_vs_interacting(14, 7, V_values=(0.0, 0.5, 1.0, 2.0), region=list(range(5, 9)), bc='open', verbose=False)
+    out['ground_vs_V'] = [dict(V=r['V'], S=r['S'], E0=r['E0']) for r in res]
+    print('ground state, open chain L = 14, N = 7, block of 4: ' + ', '.join(f"V = {r['V']}: S = {r['S']:.5f}" for r in res))
+    # (4) central charge from exact diagonalisation (block at the edge of an open chain) and from a large free chain
+    L, N = 16, 8
+    ells = [2, 4, 6, 8]
+    cs = []
+    for V in [0.0, 1.0, 2.0]:
+        H, masks = tv_hamiltonian(L, N, V=V)
+        E0, psi = ground_state(H)
+        S = [entanglement_from_rho(reduced_density_matrix(psi, masks, L, list(range(l_))))[0] for l_ in ells]
+        cs.append(dict(V=V, S=S, c_fit=central_charge_open(S, ells, L)))
+        print(f"open chain L = 16, N = 8, V = {V}: S(l = 2, 4, 6, 8) = {np.round(S, 4).tolist()}; fitted central charge c = {cs[-1]['c_fit']:.3f}")
+    Lf = 400
+    C, _ = free_correlation_matrix(Lf, filling=0.5, bc='open')
+    ellsf = [8, 16, 32, 64, 128]
+    Sf = [free_block_entropy(C, range(l_)) for l_ in ellsf]
+    cf = central_charge_open(Sf, ellsf, Lf)
+    C2, _ = free_correlation_matrix(Lf, filling=0.3, hoppings={1: 1.0, 2: 0.3}, bc='open')
+    Sf2 = [free_block_entropy(C2, range(l_)) for l_ in ellsf]
+    cf2 = central_charge_open(Sf2, ellsf, Lf)
+    out['central_charge'] = dict(ed=cs, free_half_filling=cf, free_nnn_filling_0_3=cf2)
+    print(f"free open chain L = 400: fitted c = {cf:.3f} at half filling; c = {cf2:.3f} at filling 0.3 with next-nearest hopping 0.3 (two Fermi points: c = 1)")
+    save('interacting', out)
+
+
+def part_report():
+    d = {k: load(k) for k in ['validate', 'growth', 'cones', 'ground', 'infinity', 'modular', 'interacting'] if os.path.exists(os.path.join(OUT, k + '.json'))}
+    with open(os.path.join(OUT, 'spacetime3d_results.json'), 'w') as f:
+        json.dump(d, f, indent=1, default=float)
+    print('combined results written: ' + ', '.join(d))
+
+
+if __name__ == '__main__':
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--part', nargs='+', default=['validate', 'growth', 'cones', 'ground', 'infinity', 'modular', 'interacting', 'report'])
+    a = ap.parse_args()
+    for p in a.part:
+        t = time.time(); print(f'=== {p} ==='); globals()['part_' + p](); print(f'({time.time() - t:.0f} s)')
+PYEOF
+python3 -c "import ast,sys; ast.parse(open('spacetime3d_experiment.py').read()); print('syntax ok')" && time python3 spacetime3d_experiment.py --part validate interacting 2>&1 | grep -v Warning
+
+Response:
+
+syntax ok
+=== validate ===
+exact diagonalisation (open chain, 10 sites, block of 3): max |S_ED - S_correlation-matrix| = 2.7e-15
+brute force vs reduction, d = 1, L = 24, l = 5, t = 1.3: 2.3988822084 vs 2.3988822084 (diff 8.9e-16)
+brute force vs reduction, d = 2, L = 12, l = 3, t = 1.1: 6.0274507754 vs 6.0274507754 (diff 8.9e-16)
+brute force vs reduction, d = 2, L = 16, l = 4, t = 1.9: 10.8198430926 vs 10.8198430926 (diff 0.0e+00)
+brute force vs reduction, d = 3, L = 8, l = 2, t = 0.9: 5.5293164247 vs 5.5293164247 (diff 8.9e-16)
+brute force vs reduction, d = 3, L = 10, l = 3, t = 1.4: 18.6577980614 vs 18.6577980614 (diff 0.0e+00)
+infinite lattice vs torus L = 200, d = 1, l = 8, t = 6.0: diff 3.6e-15
+infinite lattice vs torus L = 100, d = 2, l = 6, t = 5.0: diff 0.0e+00
+infinite lattice vs torus L = 48, d = 3, l = 4, t = 3.0: diff 0.0e+00
+M1 hermitian and |mu| <= 1: worst violation 2.0e-15
+(6 s)
+=== interacting ===
+V = 0, open chain L = 12, N = 6, block [4, 5, 6, 7]: S_ED = 1.003523483066, S_free = 1.003523483066 (diff 2.7e-15); ground energy diff 1.8e-15
+V = 0, open chain L = 14, N = 7, block [5, 6, 7, 8]: S_ED = 1.257318177886, S_free = 1.257318177886 (diff 1.8e-15); ground energy diff 5.3e-15
+V = 0, periodic chain L = 12, N = 7, block [3, 4, 5, 6]: S_ED = 1.115128411463, S_free = 1.115128411463 (diff 2.2e-16); ground energy diff 6.2e-15
+V = 0, periodic chain L = 13, N = 7, block [2, 3, 4, 5]: S_ED = 1.133710694345, S_free = 1.133710694345 (diff 6.4e-15); ground energy diff 1.8e-15
+degenerate Fermi level (periodic, L = 12, N = 6) refused by free_correlation_matrix: True
+Neel quench (V = 0), L = 12, middle block [4, 5, 6, 7], t = 0.7: S_ED = 1.359436561794, correlation matrix 1.359436561794, diff 1.6e-15
+Neel quench (V = 0), L = 12, middle block [4, 5, 6, 7], t = 1.9: S_ED = 2.355763102286, correlation matrix 2.355763102286, diff 4.4e-16
+Neel quench (V = 0), L = 12, middle block [4, 5, 6, 7], t = 3.1: S_ED = 2.118595319957, correlation matrix 2.118595319957, diff 4.4e-16
+Neel quench, L = 12, block [4, 5, 6, 7]: V = 0.0: S(t = 0.5, 1, 2, 3) = [1.0135, 1.8496, 2.3755, 2.201]
+Neel quench, L = 12, block [4, 5, 6, 7]: V = 1.0: S(t = 0.5, 1, 2, 3) = [1.0195, 1.9162, 2.3532, 2.0985]
+Neel quench, L = 12, block [4, 5, 6, 7]: V = 2.0: S(t = 0.5, 1, 2, 3) = [1.0242, 1.9851, 2.1948, 1.9997]
+ground state, open chain L = 14, N = 7, block of 4: V = 0.0: S = 1.25732, V = 0.5: S = 1.28145, V = 1.0: S = 1.29882, V = 2.0: S = 1.30763
+open chain L = 16, N = 8, V = 0.0: S(l = 2, 4, 6, 8) = [0.5265, 0.6483, 0.6994, 0.7143]; fitted central charge c = 1.175
+open chain L = 16, N = 8, V = 1.0: S(l = 2, 4, 6, 8) = [0.4406, 0.5535, 0.6026, 0.617]; fitted central charge c = 1.102
+open chain L = 16, N = 8, V = 2.0: S(l = 2, 4, 6, 8) = [0.3775, 0.4836, 0.5324, 0.5471]; fitted central charge c = 1.057
+free open chain L = 400: fitted c = 1.039 at half filling; c = 0.935 at filling 0.3 with next-nearest hopping 0.3 (two Fermi points: c = 1)
+(1 s)
+
+real	0m9.818s
+user	0m6.640s
+sys	0m0.298s

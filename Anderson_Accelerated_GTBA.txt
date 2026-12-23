@@ -1,0 +1,51 @@
+cd /home/squire/w && python3 - <<'E'
+import re
+s = open('tba.py').read()
+old = s[s.index("    def solve_eta(self"):s.index("    def dress(self")]
+new = '''    def solve_eta(self, tol=1e-12, maxiter=400):
+        """Anderson-accelerated fixed point of the GTBA map (the plain iteration is only marginally contracting)."""
+        from scipy.optimize import anderson
+        N, M = self.N, self.M
+        def G(x):
+            ln = [np.zeros(M)] + [x[(n - 1) * M:n * M] for n in range(1, N + 1)]
+            L1 = [np.zeros(M)] + [np.logaddexp(0.0, ln[n]) for n in range(1, N + 1)]; L1.append(2 * L1[N] - L1[N - 1])
+            return np.concatenate([self.d[n] + self.S @ (L1[n - 1] + L1[n + 1]) for n in range(1, N + 1)])
+        x0 = np.concatenate([self.d[n] for n in range(1, N + 1)])
+        x = anderson(lambda x: x - G(x), x0, M=15, w0=0.3, f_tol=tol, maxiter=maxiter, verbose=False)
+        self.err = float(np.max(np.abs(x - G(x))))
+        self.ln_eta = [np.zeros(M)] + [x[(n - 1) * M:n * M] for n in range(1, N + 1)]
+        self.eta_n = [None] + [np.exp(self.ln_eta[n]) for n in range(1, N + 1)]; self.iters = maxiter
+'''
+open('tba.py', 'w').write(s.replace(old, new))
+E
+python3 - <<'E'
+import numpy as np, math, time
+from tba import NeelTBA
+def check(Delta, M, N):
+    t0 = time.time(); T = NeelTBA(Delta, M, N); T.solve_eta()
+    theta = [None] + [1 / (1 + T.eta_n[n]) for n in range(1, N + 1)]
+    rt, info = T.dress(T.s0, theta); rho = [None] + [theta[n] * rt[n] for n in range(1, N + 1)]; rho_h = [None] + [rt[n] - rho[n] for n in range(1, N + 1)]
+    a1 = math.sinh(T.eta) / (math.pi * (math.cosh(T.eta) - np.cos(2 * T.lam)))
+    closed = math.pi ** 2 * a1 ** 3 * np.sin(2 * T.lam) ** 2 / (math.pi ** 2 * a1 ** 2 * np.sin(2 * T.lam) ** 2 + math.cosh(T.eta) ** 2)
+    mag = sum(n * np.sum(rho[n]) * T.h for n in range(1, N + 1))
+    # energy sum rule in the Alba-Calabrese normalisation: E/L = sum_n int eps_n rho_n = -Delta/2, eps_n = -sinh(eta) sinh(n eta)/(cosh(n eta) - cos 2 lam)
+    en = sum(np.sum(-math.sinh(T.eta) * math.sinh(n * T.eta) / (math.cosh(n * T.eta) - np.cos(2 * T.lam)) * rho[n]) * T.h for n in range(1, N + 1))
+    print(f'Delta={Delta} M={M} N={N}: GTBA residual {T.err:.1e} [{time.time()-t0:.1f}s]; max|rho_1h - closed| = {np.abs(rho_h[1] - closed).max():.1e}; magnetisation {mag:.6f}; energy/L {en:.6f} (exact {-Delta / 2:.6f})')
+    return T
+for args in [(2.0, 256, 20), (2.0, 512, 30), (2.0, 1024, 30), (2.0, 512, 50), (1.5, 512, 40), (3.0, 512, 24)]:
+    check(*args)
+E
+
+Response:
+
+Traceback (most recent call last):
+  File "<stdin>", line 15, in <module>
+  File "<stdin>", line 4, in check
+  File "/home/squire/w/tba.py", line 33, in solve_eta
+    x = anderson(lambda x: x - G(x), x0, M=15, w0=0.3, f_tol=tol, maxiter=maxiter, verbose=False)
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<string>", line 6, in anderson
+  File "/usr/local/lib/python3.12/dist-packages/scipy/optimize/_nonlin.py", line 260, in nonlin_solve
+    raise NoConvergence(_array_like(x, x0))
+scipy.optimize._nonlin.NoConvergence: [-9.71665489 -7.51967871 -6.49852427 ... -0.41963667 -1.44536327
+ -3.64462668]

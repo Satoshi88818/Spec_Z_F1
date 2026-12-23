@@ -1,0 +1,70 @@
+cd /home/squire/w && cat > tba.py <<'E'
+import numpy as np, math
+from scipy.sparse.linalg import LinearOperator, gmres
+
+class NeelTBA:
+    """Quench-action saddle point of the Neel -> XXZ quench (Delta = cosh(eta) > 1), string centres lambda in [-pi/2, pi/2).
+    Equations: ln eta_n = d_n + s*[ln(1+eta_{n-1}) + ln(1+eta_{n+1})]  (eta_0 = 0);  rho_n^t = s*(rho_{n-1,h} + rho_{n+1,h}), rho_{0,h} = delta.
+    Convolutions are exact multiplications in Fourier space; here a midpoint-rule matrix on M points (the kernel s is smooth)."""
+    def __init__(self, Delta, M=512, N=30):
+        self.Delta = Delta; self.eta = math.acosh(Delta); self.M = M; self.N = N
+        self.lam = -math.pi / 2 + math.pi * (np.arange(M) + 0.5) / M; self.h = math.pi / M
+        eta = self.eta; kmax = int(40 / eta) + 5; k = np.arange(1, kmax + 1)
+        self.s = lambda x: (1 + 2 * np.sum(np.cos(2 * k[:, None] * np.asarray(x).ravel()[None, :]) / np.cosh(k * eta)[:, None], axis=0)).reshape(np.shape(x)) / (2 * math.pi)
+        self.ds = lambda x: (-4 * np.sum(k[:, None] * np.sin(2 * k[:, None] * np.asarray(x).ravel()[None, :]) / np.cosh(k * eta)[:, None], axis=0)).reshape(np.shape(x)) / (2 * math.pi)
+        D = self.lam[:, None] - self.lam[None, :]
+        self.S = self.s(D) * self.h; self.s0 = self.s(self.lam); self.ds0 = self.ds(self.lam)
+        # driving terms d_n(lambda) = sum_k e^{-2ik lam} tanh(k eta)/k [(-1)^n - (-1)^k]; the 1/k part is summed in closed form
+        kk = np.arange(1, int(40 / (2 * eta)) + 40); g = 2.0 / (kk * (np.exp(2 * kk * eta) + 1))        # (1 - tanh(k eta))/k
+        lam = self.lam; cs = np.cos(2 * kk[:, None] * lam[None, :])
+        def dn(n):
+            sg = (-1) ** n
+            rest = -2 * np.sum(g[:, None] * cs * (sg - (-1.0) ** kk)[:, None], axis=0)
+            return 2 * (-sg * np.log(2 * np.abs(np.sin(lam))) + np.log(2 * np.cos(lam))) + rest + eta * (sg - 1)
+        self.d = [None] + [dn(n) for n in range(1, N + 2)]
+    def solve_eta(self, iters=4000, tol=1e-13, mix=0.5):
+        N, M = self.N, self.M; ln = [np.zeros(M)] + [self.d[n].copy() for n in range(1, N + 1)]    # ln eta_n, start from the driving term
+        for it in range(iters):
+            L1 = [np.zeros(M)] + [np.log1p(np.exp(ln[n])) for n in range(1, N + 1)]                 # ln(1 + eta_n); index 0 -> 0 (eta_0 = 0 in the GTBA)
+            L1.append(2 * L1[N] - L1[N - 1])                                                        # closure: linear extrapolation of ln(1 + eta_n)
+            new = [None] + [self.d[n] + self.S @ (L1[n - 1] + L1[n + 1]) for n in range(1, N + 1)]
+            err = max(np.max(np.abs(new[n] - ln[n])) for n in range(1, N + 1))
+            for n in range(1, N + 1): ln[n] = (1 - mix) * ln[n] + mix * new[n]
+            if err < tol: break
+        self.ln_eta = ln; self.iters = it + 1; self.err = err
+        self.eta_n = [None] + [np.exp(ln[n]) for n in range(1, N + 1)]
+    def dress(self, src, theta):
+        """x_n = s*((1-theta_{n-1}) x_{n-1} + (1-theta_{n+1}) x_{n+1}) + delta_{n1} src ;  theta_0 irrelevant (source term).  Returns list x_n (n = 1..N)."""
+        N, M = self.N, self.M; w = [None] + [1 - theta[n] for n in range(1, N + 1)]
+        def mv(v):
+            X = v.reshape(N, M); out = X.copy()
+            for n in range(1, N + 1):
+                acc = np.zeros(M)
+                if n > 1: acc += w[n - 1] * X[n - 2]
+                if n < N: acc += w[n + 1] * X[n]
+                out[n - 1] = X[n - 1] - self.S @ acc
+            return out.ravel()
+        rhs = np.zeros((N, M)); rhs[0] = src
+        sol, info = gmres(LinearOperator((N * M, N * M), matvec=mv), rhs.ravel(), rtol=1e-12, atol=0, restart=200, maxiter=2000)
+        X = sol.reshape(N, M); return [None] + [X[n - 1] for n in range(1, N + 1)], info
+E
+python3 - <<'E'
+import numpy as np, math, time
+from tba import NeelTBA
+for Delta, M, N in [(2.0, 256, 20), (2.0, 512, 30)]:
+    t0 = time.time(); T = NeelTBA(Delta, M, N); T.solve_eta()
+    theta = [None] + [1 / (1 + T.eta_n[n]) for n in range(1, N + 1)]
+    rt, info = T.dress(T.s0, theta); rho = [None] + [theta[n] * rt[n] for n in range(1, N + 1)]; rho_h = [None] + [rt[n] - rho[n] for n in range(1, N + 1)]
+    a1 = math.sinh(T.eta) / (math.pi * (math.cosh(T.eta) - np.cos(2 * T.lam)))
+    closed = math.pi ** 2 * a1 ** 3 * np.sin(2 * T.lam) ** 2 / (math.pi ** 2 * a1 ** 2 * np.sin(2 * T.lam) ** 2 + math.cosh(T.eta) ** 2)
+    mag = sum(n * np.sum(rho[n]) * T.h for n in range(1, N + 1))
+    print(f'Delta={Delta} M={M} N={N}: GTBA iterations {T.iters} (residual {T.err:.1e}), gmres info {info} [{time.time()-t0:.1f}s]')
+    print(f'   max |rho_1h - closed form (PRL Eq. 16)| = {np.abs(rho_h[1] - closed).max():.2e} (max of rho_1h {closed.max():.4f});  magnetisation sum rule sum n int rho_n = {mag:.6f} (exact 0.5)')
+E
+
+Response:
+
+Delta=2.0 M=256 N=20: GTBA iterations 4000 (residual 5.6e-04), gmres info 0 [1.3s]
+   max |rho_1h - closed form (PRL Eq. 16)| = 3.22e-04 (max of rho_1h 0.0785);  magnetisation sum rule sum n int rho_n = 0.500000 (exact 0.5)
+Delta=2.0 M=512 N=30: GTBA iterations 4000 (residual 6.0e-04), gmres info 0 [6.5s]
+   max |rho_1h - closed form (PRL Eq. 16)| = 1.61e-04 (max of rho_1h 0.0785);  magnetisation sum rule sum n int rho_n = 0.500000 (exact 0.5)

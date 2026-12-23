@@ -27,9 +27,13 @@ Parts
   walls      domain walls of the strongly interacting t-V model: on an odd ring a single '00' wall has the exact dispersion -2 t cos(Q) per two-site step, so it moves
              at 4 t (twice the free-fermion 2 t); spectrum, dynamics versus the exact one-wall problem, velocity versus V, particle-hole mirror; at finite V the
              wall is the kink of the gapped XXZ chain (Delta = V/2) with the exact Bethe-ansatz dispersion, checked against momentum-resolved ED down to V = 3
+  fronts     how the mutual-information front of the Neel quench depends on V, compared with the vacuum excitation velocity; a truncation ladder in the number of
+             nearest-neighbour pairs.  Records what is robust and, as an explicit warning, that dressing / mode content / estimator bias are not separated at these sizes
+  mpsfronts  OPTIONAL (not in the default run, ~2.5 min): matrix-product-state (TEBD) evolution of the V = 4 Neel quench on 44 sites, validated against ED and against the exact
+             free-fermion result, to follow the mutual-information front out to r = 18 and extrapolate its speed (the exact V = 0 case calibrates the extrapolation)
   report     combine the saved results
 
-Usage      python spacetime3d_experiment.py --part validate growth cones ground infinity modular interacting dynamics walls report
+Usage      python spacetime3d_experiment.py --part validate growth cones ground infinity modular interacting dynamics walls fronts report
 Needs      numpy, scipy.   Results are written to ./spacetime3d_results/*.json
 """
 import argparse, json, math, os, time
@@ -1138,8 +1142,268 @@ def part_walls():
     save('walls', out)
 
 
+# =============================================================== part: fronts (what sets the mutual-information front at strong V?)
+def vacuum_excitation_velocity(V):
+    """Maximum group velocity of the elementary excitation of the half-filled t-V chain (XXZ with J = 2, Delta = V/2): gapless regime pi sin(g)/g with cos g = V/2
+    (the spinon velocity; 2 at V = 0, pi at V = 2); gapped regime (V > 2): the kink velocity from the exact Bethe-ansatz dispersion."""
+    if V < 2 - 1e-9:
+        g = math.acos(V / 2.0); return math.pi * math.sin(g) / g
+    if abs(V - 2) <= 1e-9:
+        return math.pi
+    return kink_velocity(V)[0]
+
+
+def part_fronts():
+    out = dict(speeds={}, ladder={})
+    L = 18; N = 9; A = [3, 4]; rs = list(range(2, 9)); tm = np.linspace(0.0, 2.6, 27); thrs = (1e-2, 1e-3, 1e-4)
+
+    def mi_table(basis, psis):
+        SA = np.array([entropy_from_M(block_matrix(p, basis, A, L)) for p in psis]); MI = np.zeros((len(rs), len(tm)))
+        for a, r in enumerate(rs):
+            B = [3 + r, 4 + r]
+            SB = np.array([entropy_from_M(block_matrix(p, basis, B, L)) for p in psis]); SAB = np.array([entropy_from_M(block_matrix(p, basis, A + B, L)) for p in psis])
+            MI[a] = SA + SB - SAB
+        return MI
+    Vs = (0.0, 1.0, 2.0, 3.0, 4.0, 6.0); MIs = {}
+    for V in Vs:
+        q = quench_setup((L,), V); MIs[V] = mi_table(q['basis'], evolve(q, 2.6, 27))
+    sp_ = {thr: {V: front_speed(rs[2:], onset_times(MIs[V], tm, thr)[2:])[0] for V in Vs} for thr in thrs}          # r = 4..8
+    out['speeds'] = {f'{thr:g}': {f'{V:g}': sp_[thr][V] for V in Vs} for thr in thrs}
+    vac = {}
+    try:
+        import mpmath  # noqa: F401
+        for V in Vs:
+            vac[V] = vacuum_excitation_velocity(V)
+    except ImportError:
+        vac = {}
+    print("(A) front speed from the onset of the mutual information of two 2-site blocks (L = 18, r = 4..8), and its ratio to V = 0")
+    for thr in thrs:
+        print(f"    threshold {thr:g}: speeds " + ', '.join(f"V = {V:g}: {sp_[thr][V]:.2f}" for V in Vs) + ";  ratio " + ', '.join(f"{sp_[thr][V] / sp_[thr][0.0]:.3f}" for V in Vs))
+    if vac:
+        print("    vacuum excitation velocity (ratio to V = 0): " + ', '.join(f"V = {V:g}: {vac[V]:.3f} ({vac[V] / 2:.2f})" for V in Vs))
+        print("    measured / vacuum ratio, thresholds 1e-2, 1e-3, 1e-4: " + '; '.join(f"V = {V:g}: " + ', '.join(f"{sp_[t][V] / sp_[t][0.0] / (vac[V] / 2):.2f}" for t in thrs) for V in Vs[1:]))
+    # (B) truncation ladder: keep only configurations with at most K adjacent occupied pairs (V = 4)
+    q = quench_setup((L,), 4.0); basis = q['basis']; H = tv_hamiltonian(basis, q['bonds'], 1.0, 4.0); n11 = _popcount(basis & (basis >> 1), L); lad = {}
+    for K in (1, 3, 4, None):
+        idx = np.arange(len(basis)) if K is None else np.nonzero(n11 <= K)[0]
+        bK = basis[idx]; psi0 = np.zeros(len(idx), dtype=complex); psi0[int(np.searchsorted(bK, basis[q['i0']]))] = 1.0
+        psis = expm_multiply(-1j * H[idx][:, idx], psi0, start=0.0, stop=2.6, num=27, endpoint=True); MI = mi_table(bK, psis)
+        lad[K] = {thr: front_speed(rs[2:], onset_times(MI, tm, thr)[2:])[0] / sp_[thr][0.0] for thr in thrs}
+    out['ladder'] = {str(K): {f'{t:g}': v for t, v in d.items()} for K, d in lad.items()}
+    print("(B) V = 4, front ratio to V = 0 when only configurations with at most K adjacent pairs are kept: " +
+          '; '.join(f"K = {K}: " + ', '.join(f"{lad[K][t]:.3g}" for t in thrs) for K in (1, 3, 4, None)) + "   (thresholds 1e-2, 1e-3, 1e-4)")
+    # checks
+    mono = all(all(sp_[t][a] <= sp_[t][b] + 1e-9 for a, b in zip(Vs, Vs[1:])) for t in thrs)
+    check('fronts', 'the measured front speeds up monotonically with V (0, 1, 2, 3, 4, 6) at every threshold', mono, '; '.join(f"{t:g}: " + ', '.join(f"{sp_[t][V] / sp_[t][0.0]:.2f}" for V in Vs) for t in thrs))
+    if vac:
+        below = all(sp_[t][V] / sp_[t][0.0] < 0.9 * vac[V] / 2 for V in Vs[1:] for t in thrs)
+        worst = max(sp_[t][V] / sp_[t][0.0] / (vac[V] / 2) for V in Vs[1:] for t in thrs)
+        check('fronts', 'the measured front ratio stays below the vacuum-excitation ratio at every V >= 1 (also in the gapless regime, V = 1, 2), by at least 10%', below, f'largest measured/vacuum = {worst:.2f}')
+    d4 = max(abs(lad[4][t] / lad[None][t] - 1) for t in thrs)
+    check('fronts', 'V = 4: keeping at most K = 4 adjacent pairs reproduces the full front ratio (within 4%): several simultaneous pairs generate it', d4 < 0.04, f'max difference {d4:.1%}; K = 3: ' + ', '.join(f"{lad[3][t]:.2f}" for t in thrs))
+    check('fronts', 'a global cap of K = 1 pair is unphysical (non-local: apparent front > 20 x free), so a truncation ladder cannot give a dressing-free reference', min(lad[1][t] for t in thrs) > 20, ', '.join(f"{lad[1][t]:.0f}" for t in thrs))
+    check('fronts', 'the cause of the V = 4 front shortfall relative to the vacuum kink velocity (measured 1.25 to 1.37 vs 1.88) is identified (dressing vs mode content vs estimator bias)',
+          False, 'estimator bias is excluded as the main cause by the optional mpsfronts part (MPS out to r = 18: the extrapolated V = 4 front is 1.56 to 1.60 x free, vs 1.88 for the vacuum kink pair); dressing and mode content are NOT separated, and ED has no dressing-free reference', severity='warn')
+    save('fronts', out)
+
+
+# =============================================================== part: mpsfronts (optional) -- TEBD / matrix product states
+class _MPS:
+    """Open-chain MPS, tensors (left bond, spin, right bond), spin index 1 = occupied; Neel start (even sites occupied); mixed canonical form with a movable centre."""
+    def __init__(self, L):
+        self.L = L; self.c = 0; self.discarded = 0.0; self.chimax_seen = 1; self.A = []
+        for j in range(L):
+            a = np.zeros((1, 2, 1), dtype=complex); a[0, int(j % 2 == 0), 0] = 1.0; self.A.append(a)
+
+    def shift_right(self):
+        j = self.c; a = self.A[j]; l, d, r = a.shape; Q, R = np.linalg.qr(a.reshape(l * d, r))
+        self.A[j] = Q.reshape(l, d, Q.shape[1]); self.A[j + 1] = np.tensordot(R, self.A[j + 1], axes=(1, 0)); self.c = j + 1
+
+    def shift_left(self):
+        j = self.c; a = self.A[j]; l, d, r = a.shape; Q, R = np.linalg.qr(a.reshape(l, d * r).conj().T)
+        self.A[j] = Q.conj().T.reshape(Q.shape[1], d, r); self.A[j - 1] = np.tensordot(self.A[j - 1], R.conj().T, axes=(2, 0)); self.c = j - 1
+
+    def move_to(self, j):
+        while self.c < j:
+            self.shift_right()
+        while self.c > j:
+            self.shift_left()
+
+    def apply(self, j, U, direction, eps, chimax):
+        """two-site gate on (j, j+1) followed by a truncated SVD (discarded weight <= eps); the centre ends on j+1 ('r') or j ('l')"""
+        if self.c not in (j, j + 1):
+            self.move_to(j)
+        a, b = self.A[j], self.A[j + 1]; l = a.shape[0]; r = b.shape[2]
+        th = np.einsum('xy,lyr->lxr', U, np.tensordot(a, b, axes=(2, 0)).reshape(l, 4, r)).reshape(l * 2, 2 * r)
+        u, s, vh = la.svd(th, full_matrices=False, lapack_driver='gesdd')
+        w = s ** 2; tot = w.sum(); tail = np.append(np.cumsum(w[::-1])[::-1], 0.0)
+        k = min(max(1, int(np.argmax(tail <= eps * tot))), chimax, len(s))
+        self.discarded = max(self.discarded, float(tail[k] / tot)); self.chimax_seen = max(self.chimax_seen, k)
+        s = s[:k] / math.sqrt(w[:k].sum()); u = u[:, :k]; vh = vh[:k]
+        if direction == 'r':
+            self.A[j] = u.reshape(l, 2, k); self.A[j + 1] = (s[:, None] * vh).reshape(k, 2, r); self.c = j + 1
+        else:
+            self.A[j] = (u * s[None, :]).reshape(l, 2, k); self.A[j + 1] = vh.reshape(k, 2, r); self.c = j
+
+    def layer_even(self, U, eps, chimax):
+        self.move_to(0)
+        for j in range(0, self.L - 1, 2):
+            self.apply(j, U, 'r', eps, chimax)
+
+    def layer_odd(self, U, eps, chimax):
+        last = max(j for j in range(1, self.L - 1, 2)); self.move_to(last + 1)
+        for j in range(last, 0, -2):
+            self.apply(j, U, 'l', eps, chimax)
+
+    def copy(self):
+        o = _MPS.__new__(_MPS); o.L = self.L; o.A = [a.copy() for a in self.A]; o.c = self.c; o.discarded = self.discarded; o.chimax_seen = self.chimax_seen
+        return o
+
+
+def _mps_gate(V, dt):
+    """exp(-i dt h), h = -(sigma+ sigma- + h.c.) + V n n  (t = 1), basis |s1 s2> with index 2 s1 + s2"""
+    U = np.zeros((4, 4), dtype=complex); c, s = math.cos(dt), math.sin(dt)
+    U[0, 0] = 1; U[3, 3] = np.exp(-1j * V * dt); U[1, 1] = U[2, 2] = c; U[1, 2] = U[2, 1] = 1j * s
+    return U
+
+
+def _mps_environments(A):
+    L = len(A); Lenv = [np.ones((1, 1), dtype=complex)]
+    for j in range(L):
+        Lenv.append(sum(A[j][:, s, :].T @ Lenv[j] @ A[j][:, s, :].conj() for s in (0, 1)))
+    Renv = [None] * (L + 1); Renv[L] = np.ones((1, 1), dtype=complex)
+    for j in range(L - 1, -1, -1):
+        Renv[j] = sum(A[j][:, s, :] @ Renv[j + 1] @ A[j][:, s, :].conj().T for s in (0, 1))
+    return Lenv, Renv
+
+
+def _mps_two_site(A, j, Mleft):
+    Y = {}
+    for s1 in (0, 1):
+        for t1 in (0, 1):
+            Z = A[j][:, s1, :].T @ Mleft @ A[j][:, t1, :].conj()
+            for s2 in (0, 1):
+                for t2 in (0, 1):
+                    Y[(2 * s1 + s2, 2 * t1 + t2)] = A[j + 1][:, s2, :].T @ Z @ A[j + 1][:, t2, :].conj()
+    return Y
+
+
+def _mps_entropy(rho):
+    w = np.linalg.eigvalsh(0.5 * (rho + rho.conj().T)); w = w[w > 1e-14]
+    return float(-np.sum(w * np.log(w)))
+
+
+def _mps_block_entropy(A, Lenv, Renv, j):
+    rho = np.zeros((4, 4), dtype=complex)
+    for (a, b), M in _mps_two_site(A, j, Lenv[j]).items():
+        rho[a, b] = np.sum(M * Renv[j + 2])
+    return _mps_entropy(rho)
+
+
+def mps_mutual_information(A, jA, rs):
+    """Fermionic mutual information of the 2-site blocks (jA, jA+1) and (jA+r, jA+r+1).  The fermionic reduced density matrix of the two separated blocks differs from the spin one
+    by the factor (-1)^{(n_a - n_a') n_gap} (n_gap = particles between the blocks), i.e. a parity string through the gap for matrix elements between blocks of different parity;
+    two sets of matrices are therefore propagated through the gap, with and without the weight (-1)^s."""
+    Lenv, Renv = _mps_environments(A); SA = _mps_block_entropy(A, Lenv, Renv, jA); par = lambda x: (x >> 1 & 1) ^ (x & 1)
+    Y = _mps_two_site(A, jA, Lenv[jA]); M0 = {k: v for k, v in Y.items() if par(k[0]) == par(k[1])}; M1 = {k: v for k, v in Y.items() if par(k[0]) != par(k[1])}
+    out = {}; pos = jA + 2
+    for r in range(2, max(rs) + 1):
+        if r > 2:
+            M0 = {k: sum(A[pos][:, s, :].T @ v @ A[pos][:, s, :].conj() for s in (0, 1)) for k, v in M0.items()}
+            M1 = {k: sum(((-1) ** s) * (A[pos][:, s, :].T @ v @ A[pos][:, s, :].conj()) for s in (0, 1)) for k, v in M1.items()}
+            pos += 1
+        if r in rs:
+            jB = jA + r; SB = _mps_block_entropy(A, Lenv, Renv, jB)
+            V2 = {(s2, t2): A[jB + 1][:, s2, :] @ Renv[jB + 2] @ A[jB + 1][:, t2, :].conj().T for s2 in (0, 1) for t2 in (0, 1)}
+            W = {(2 * s1 + s2, 2 * t1 + t2): A[jB][:, s1, :] @ V2[(s2, t2)] @ A[jB][:, t1, :].conj().T for s1 in (0, 1) for t1 in (0, 1) for s2 in (0, 1) for t2 in (0, 1)}
+            rho = np.zeros((16, 16), dtype=complex)
+            for (a, ap), M in list(M0.items()) + list(M1.items()):
+                for (b, bp), Wm in W.items():
+                    rho[4 * a + b, 4 * ap + bp] = np.sum(M * Wm)
+            out[r] = SA + SB - _mps_entropy(rho)
+    return out
+
+
+def mps_quench_mi(L, V, jA, rs, T, dt=0.05, snap=0.1, eps=1e-9, chimax=700):
+    """Neel quench of the t-V chain by TEBD (second order, merged half steps); returns MI[r, snapshot k] at t = k * snap and the final state."""
+    st = _MPS(L); U = _mps_gate(V, dt); Uh = _mps_gate(V, dt / 2); Uhi = _mps_gate(V, -dt / 2); nper = int(round(snap / dt)); nsnap = int(round(T / snap))
+    MI = np.zeros((len(rs), nsnap + 1)); st.layer_even(Uh, eps, chimax)
+    for k in range(1, nsnap + 1):
+        for _ in range(nper):
+            st.layer_odd(U, eps, chimax); st.layer_even(U, eps, chimax)
+        cp = st.copy(); cp.layer_even(Uhi, eps, chimax); mi = mps_mutual_information(cp.A, jA, rs)
+        for a, r in enumerate(rs):
+            MI[a, k] = mi[r]
+    return MI, st
+
+
+def onset_times_log(series, times, thr):
+    """First threshold crossing, interpolated linearly in log(MI): the MI grows by orders of magnitude across the front, so linear interpolation biases the onset early."""
+    out = []
+    for s in series:
+        idx = np.nonzero(s > thr)[0]
+        if len(idx) == 0 or idx[0] == 0:
+            out.append(float('nan')); continue
+        j = int(idx[0]); a, c = max(s[j - 1], 1e-300), s[j]
+        out.append(float(times[j - 1] + (math.log(thr) - math.log(a)) * (times[j] - times[j - 1]) / (math.log(c) - math.log(a))))
+    return np.array(out)
+
+
+def part_mpsfronts():
+    out = dict(validation={}, windows={})
+    # ---------------------------------------------------------------- (1) MPS versus ED, L = 18, V = 4 (blocks (3,4) and (3+r, 4+r), r = 2..8)
+    L = 18; rs = list(range(2, 9)); tt = np.linspace(0.0, 2.6, 27); q = quench_setup((L,), 4.0); psis = evolve(q, 2.6, 27); b = q['basis']; A_ = [3, 4]
+    SA = np.array([entropy_from_M(block_matrix(p, b, A_, L)) for p in psis]); MI_ed = np.zeros((len(rs), len(tt)))
+    for a, r in enumerate(rs):
+        B = [3 + r, 4 + r]
+        SB = np.array([entropy_from_M(block_matrix(p, b, B, L)) for p in psis]); SAB = np.array([entropy_from_M(block_matrix(p, b, A_ + B, L)) for p in psis]); MI_ed[a] = SA + SB - SAB
+    MI_mps, _ = mps_quench_mi(L, 4.0, 3, rs, 2.6)
+    err = float(np.abs(MI_mps - MI_ed).max())
+    v_ed = front_speed(rs[2:], onset_times_log(MI_ed, tt, 1e-3)[2:])[0]; v_mps = front_speed(rs[2:], onset_times_log(MI_mps, tt, 1e-3)[2:])[0]
+    out['validation']['ed'] = dict(max_err=err, speed_ed=v_ed, speed_mps=v_mps)
+    print(f"(1) L = 18, V = 4, MPS (dt = 0.05) versus ED: max |dMI| = {err:.1e}; onset speed (threshold 1e-3, r = 4..8) {v_mps:.3f} versus {v_ed:.3f}")
+    # ---------------------------------------------------------------- (2) V = 0 in the production geometry (L = 44, blocks (15,16) and (15+r, 16+r), r up to 18) versus the exact free-fermion result
+    rs = list(range(2, 19)); jA = 15; t2 = np.arange(0, 21) * 0.1
+    MI0, _ = mps_quench_mi(44, 0.0, jA, rs, 2.0); fr2 = free_mi_series(44, jA, rs, t2); d0 = float(np.abs(MI0 - fr2).max())
+    out['validation']['free'] = dict(max_err=d0)
+    print(f"(2) L = 44, V = 0, r = 2..18, t <= 2.0: MPS versus exact free fermions: max |dMI| = {d0:.1e}")
+    # ---------------------------------------------------------------- (3) V = 4 production run
+    t0 = time.time(); MI4, st = mps_quench_mi(44, 4.0, jA, rs, 2.8); tm = np.arange(0, 29) * 0.1
+    out['production'] = dict(chi=st.chimax_seen, discarded=st.discarded, seconds=time.time() - t0)
+    print(f"(3) L = 44, V = 4 to t = 2.8: max bond dimension {st.chimax_seen}, largest discarded weight {st.discarded:.0e} per truncation, {time.time() - t0:.0f} s")
+    # ---------------------------------------------------------------- (4) front speeds by distance window, extrapolated with v(r) = v_inf + c / r; windows are used only where the threshold is below 1/8 of the peak MI at the window's largest r
+    tf = np.arange(0, 6.01, 0.1); fr = free_mi_series(44, jA, rs, tf); peak = MI4.max(axis=1); vac = 2 * kink_velocity(4.0)[0]
+    W = [(4, 8), (6, 10), (8, 12), (10, 14), (12, 16), (14, 18)]
+    def wspeed(MI, times, thr, w):
+        o = onset_times_log(MI, times, thr)[[r - 2 for r in range(w[0], w[1] + 1)]]
+        return front_speed(np.arange(w[0], w[1] + 1), o)[0]
+    print(f"(4) peak MI of the V = 4 quench over t <= 2.8 at r = 8, 12, 14, 16, 18: " + ', '.join(f"{peak[r - 2]:.1e}" for r in (8, 12, 14, 16, 18)) + f";  vacuum kink pair velocity 2 x {vac / 2:.3f} = {vac:.3f}")
+    for thr in (3e-4, 1e-4):
+        ok = [w for w in W if peak[w[1] - 2] >= 8 * thr]; x = np.array([0.5 * (w[0] + w[1]) for w in ok])
+        y0 = np.array([wspeed(fr, tf, thr, w) for w in ok]); y4 = np.array([wspeed(MI4, tm, thr, w) for w in ok])
+        f0 = np.polyfit(1 / x, y0, 1); f4 = np.polyfit(1 / x, y4, 1)
+        out['windows'][f'{thr:g}'] = dict(windows=ok, v0=y0.tolist(), v4=y4.tolist(), v0_inf=float(f0[1]), v4_inf=float(f4[1]))
+        print(f"    threshold {thr:g}: windows {ok}\n        V = 0 exact: speeds {np.round(y0, 2).tolist()} -> extrapolated {f0[1]:.2f} (true 4);  V = 4 MPS: speeds {np.round(y4, 2).tolist()} -> extrapolated {f4[1]:.2f}"
+              f"  (= {f4[1] / f0[1]:.2f} x free, {f4[1] / vac:.2f} of the vacuum pair velocity)")
+    # ---------------------------------------------------------------- checks
+    check('mpsfronts', 'MPS reproduces ED mutual information (L = 18, V = 4): max |dMI| < 5e-3 and the onset speed within 1%', err < 5e-3 and abs(v_mps / v_ed - 1) < 0.01, f"max |dMI| {err:.1e}; speed {v_mps:.3f} vs {v_ed:.3f}")
+    check('mpsfronts', 'MPS reproduces the exact free-fermion mutual information in the production geometry (L = 44, r up to 18, t <= 2): max |dMI| < 1e-3', d0 < 1e-3, f'{d0:.1e}')
+    wd = out['windows']
+    check('mpsfronts', 'the windowed-onset extrapolation is calibrated: for exact V = 0 it returns 4 within 3% at both thresholds', all(abs(wd[k]['v0_inf'] / 4 - 1) < 0.03 for k in wd), ', '.join(f"{k}: {wd[k]['v0_inf']:.2f}" for k in wd))
+    check('mpsfronts', 'V = 4: the measured speed does not increase with distance (last window below the first at both thresholds), i.e. the estimator approaches the front from above as for V = 0; '
+          'it falls more slowly than for V = 0',
+          all(wd[k]['v4'][-1] < wd[k]['v4'][0] for k in wd),
+          ', '.join(f"{k}: V = 4 {wd[k]['v4'][0]:.2f} -> {wd[k]['v4'][-1]:.2f} ({wd[k]['v4'][-1] / wd[k]['v4'][0] - 1:+.1%}), V = 0 {wd[k]['v0'][0]:.2f} -> {wd[k]['v0'][-1]:.2f} ({wd[k]['v0'][-1] / wd[k]['v0'][0] - 1:+.1%})" for k in wd))
+    check('mpsfronts', 'V = 4: the extrapolated front is faster than free fermions (> 1.4 x) ...', all(wd[k]['v4_inf'] / wd[k]['v0_inf'] > 1.4 for k in wd), ', '.join(f"{k}: {wd[k]['v4_inf'] / wd[k]['v0_inf']:.2f} x" for k in wd))
+    check('mpsfronts', '... but at least 10% slower than the vacuum kink pair (2 x 3.751): the shortfall is real, not an artefact of the (upward-biased) estimator', all(wd[k]['v4_inf'] < 0.9 * vac for k in wd),
+          ', '.join(f"{k}: {wd[k]['v4_inf']:.2f} = {wd[k]['v4_inf'] / vac:.2f} of {vac:.2f}" for k in wd))
+    check('mpsfronts', 'dressing by other excitations and the pair-creation spectrum (mode content) both lower the front below the vacuum value; MPS at these sizes does not separate them', False,
+          'a V-scan with the same MPS (density of excitations varies with V, but so does the creation spectrum) and the quench-state TBA are the remaining routes', severity='warn')
+    save('mpsfronts', out)
+
+
 def part_report():
-    d = {k: load(k) for k in ['validate', 'growth', 'cones', 'ground', 'infinity', 'modular', 'interacting', 'dynamics', 'walls'] if os.path.exists(os.path.join(OUT, k + '.json'))}
+    d = {k: load(k) for k in ['validate', 'growth', 'cones', 'ground', 'infinity', 'modular', 'interacting', 'dynamics', 'walls', 'fronts', 'mpsfronts'] if os.path.exists(os.path.join(OUT, k + '.json'))}
     d.get('modular', {}).pop('hop', None); d.get('modular', {}).pop('bw', None)
     if os.path.exists(os.path.join(OUT, 'checks.json')):
         d['checks'] = load('checks')
@@ -1150,7 +1414,7 @@ def part_report():
 
 if __name__ == '__main__':
     ap = argparse.ArgumentParser()
-    ap.add_argument('--part', nargs='+', default=['validate', 'growth', 'cones', 'ground', 'infinity', 'modular', 'interacting', 'dynamics', 'walls', 'report'])
+    ap.add_argument('--part', nargs='+', default=['validate', 'growth', 'cones', 'ground', 'infinity', 'modular', 'interacting', 'dynamics', 'walls', 'fronts', 'report'])
     a = ap.parse_args()
     if os.path.exists(os.path.join(OUT, 'checks.json')) and a.part == ap.get_default('part'):
         os.remove(os.path.join(OUT, 'checks.json'))     # a full run starts a fresh record
