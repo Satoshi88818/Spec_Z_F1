@@ -1,0 +1,23 @@
+cd /home/squire/w && cat > tba_scan.py <<'E'
+import numpy as np, math, time, warnings; warnings.filterwarnings('ignore')
+from tba_check import build
+from tba_vel import velocities
+import spacetime3d_experiment as m
+rows = []
+for Delta, M, N in [(1.5, 512, 60), (1.5, 512, 90), (2.0, 512, 45), (3.0, 512, 30), (3.0, 512, 45), (4.0, 512, 30)]:
+    t0 = time.time(); T = build(Delta, M, N); vn, rt, g = velocities(T, T.theta)
+    en = sum(np.sum(-math.sinh(T.eta) * math.sinh(n * T.eta) / (math.cosh(n * T.eta) - np.cos(2 * T.lam)) * T.rho[n]) * T.h for n in range(1, N + 1))
+    mag = sum(n * np.sum(T.rho[n]) * T.h for n in range(1, N + 1)); vmax = max(np.abs(vn[n]).max() for n in range(1, N + 1))
+    vac = m.kink_velocity(2 * Delta)[0]
+    print(f'Delta={Delta} (V={2 * Delta:g}) M={M} N={N}: residual {T.err:.1e}; mag {mag:.6f}; energy {en:.5f} (exact {-Delta / 2:.5f}); v_max(Neel) = {vmax:.4f}; vacuum kink {vac:.4f}; ratio {vmax / vac:.4f}; pair front {2 * vmax:.3f} = {vmax / 2:.3f} x free  [{time.time() - t0:.0f}s]', flush=True)
+E
+timeout 295 python3 tba_scan.py
+
+Response:
+
+Delta=1.5 (V=3) M=512 N=60: residual 3.0e-04; mag 0.500000; energy -0.75038 (exact -0.75000); v_max(Neel) = 3.3348; vacuum kink 3.5635; ratio 0.9358; pair front 6.670 = 1.667 x free  [16s]
+Delta=1.5 (V=3) M=512 N=90: residual 3.1e-04; mag 0.500000; energy -0.75038 (exact -0.75000); v_max(Neel) = 3.3348; vacuum kink 3.5635; ratio 0.9358; pair front 6.670 = 1.667 x free  [23s]
+Delta=2.0 (V=4) M=512 N=45: residual 1.8e-15; mag 0.500000; energy -1.00022 (exact -1.00000); v_max(Neel) = 3.6279; vacuum kink 3.7512; ratio 0.9671; pair front 7.256 = 1.814 x free  [9s]
+Delta=3.0 (V=6) M=512 N=30: residual 4.2e-04; mag 0.500000; energy -1.50013 (exact -1.50000); v_max(Neel) = 3.8345; vacuum kink 3.8890; ratio 0.9860; pair front 7.669 = 1.917 x free  [7s]
+Delta=3.0 (V=6) M=512 N=45: residual 1.8e-15; mag 0.500000; energy -1.50013 (exact -1.50000); v_max(Neel) = 3.8345; vacuum kink 3.8890; ratio 0.9860; pair front 7.669 = 1.917 x free  [8s]
+Delta=4.0 (V=8) M=512 N=30: residual 3.9e-04; mag 0.500000; energy -2.00009 (exact -2.00000); v_max(Neel) = 3.9067; vacuum kink 3.9375; ratio 0.9922; pair front 7.813 = 1.953 x free  [7s]

@@ -1,0 +1,34 @@
+cd /home/squire/w && cat > relthr.py <<'E'
+import numpy as np, pickle, math
+import spacetime3d_experiment as m
+from big import onset_log
+rs = list(range(2, 19)); tt = np.arange(29) * 0.1; MI4 = pickle.load(open('big_v4b.pkl', 'rb'))[1]
+tf = np.arange(0, 8.01, 0.05); fr = m.free_mi_series(44, 15, rs, tf)
+def rel_onsets(MI, times, f, rmax_peak_ok):
+    out = []
+    for a, r in enumerate(rs):
+        s = MI[a]; pk = s.max()
+        out.append(onset_log(s[None, :], times, f * pk)[0] if r <= rmax_peak_ok else np.nan)
+    return np.array(out)
+# the V = 4 peaks must lie inside the simulated window: peak time of each r
+pk4 = {r: tt[MI4[r - 2].argmax()] for r in rs}; print('V=4 peak times r=12,14,16,17,18:', [round(pk4[r], 1) for r in (12, 14, 16, 17, 18)], '(window ends at 2.8)')
+W = [(4, 8), (6, 10), (8, 12), (10, 14), (12, 16)]
+print('speed = d r / d t of the onset time at a threshold defined RELATIVE to the peak MI at that r (removes the amplitude decay with distance)')
+for f in (0.03, 0.1, 0.3):
+    o0 = rel_onsets(fr, tf, f, 99); o4 = rel_onsets(MI4, tt, f, 16); row0, row4 = [], []
+    for lo, hi in W:
+        idx = [r - 2 for r in range(lo, hi + 1)]
+        row0.append(m.front_speed(np.arange(lo, hi + 1), o0[idx])[0]); row4.append(m.front_speed(np.arange(lo, hi + 1), o4[idx])[0] if not np.isnan(o4[idx]).any() else np.nan)
+    print(f'  f = {f:g}: V=0 exact windows {W}: ' + ', '.join(f'{x:.2f}' for x in row0) + ' | V=4 MPS: ' + ', '.join(f'{x:.2f}' for x in row4) + '   ratio: ' + ', '.join(f'{b / a:.2f}' for a, b in zip(row0, row4)))
+print('references: free front 4.00; TBA pair front 7.256 (1.81 x free); vacuum kink pair 7.50 (1.88 x)')
+E
+python3 relthr.py
+
+Response:
+
+V=4 peak times r=12,14,16,17,18: [np.float64(1.9), np.float64(2.2), np.float64(2.4), np.float64(2.5), np.float64(2.7)] (window ends at 2.8)
+speed = d r / d t of the onset time at a threshold defined RELATIVE to the peak MI at that r (removes the amplitude decay with distance)
+  f = 0.03: V=0 exact windows [(4, 8), (6, 10), (8, 12), (10, 14), (12, 16)]: 4.37, 4.33, 4.29, 4.23, 4.24 | V=4 MPS: 7.90, 7.66, 7.57, 7.87, 7.94   ratio: 1.81, 1.77, 1.77, 1.86, 1.87
+  f = 0.1: V=0 exact windows [(4, 8), (6, 10), (8, 12), (10, 14), (12, 16)]: 4.14, 4.18, 4.12, 4.13, 4.12 | V=4 MPS: 7.75, 7.44, 7.39, 7.79, 7.79   ratio: 1.87, 1.78, 1.79, 1.89, 1.89
+  f = 0.3: V=0 exact windows [(4, 8), (6, 10), (8, 12), (10, 14), (12, 16)]: 3.89, 4.06, 3.97, 3.99, 4.05 | V=4 MPS: 7.58, 7.21, 7.28, 7.66, 7.62   ratio: 1.95, 1.77, 1.84, 1.92, 1.88
+references: free front 4.00; TBA pair front 7.256 (1.81 x free); vacuum kink pair 7.50 (1.88 x)

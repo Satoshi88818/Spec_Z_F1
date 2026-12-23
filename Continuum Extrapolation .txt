@@ -1,0 +1,104 @@
+**Continuum extrapolation in \(M\) at fixed \(\Delta\)**
+
+The existing scan is locked at \(M=512\). To extract continuum values we need a systematic sequence of grid sizes at fixed physical parameters, then extrapolate the observables of interest as \(1/M\to0\).
+
+### Recommended protocol
+
+Fix two representative values of \(\Delta\) that already look well-behaved:
+
+- \(\Delta=2.0\) (machine-precision residual already at \(M=512\), good for high-accuracy extrapolation)
+- \(\Delta=3.0\) (still excellent residual, closer to the “almost free” regime)
+
+For each \(\Delta\) run the sequence
+
+\[
+M\in\{128,192,256,384,512,768,1024\}
+\]
+
+with \(N\) scaled roughly linearly with \(M\) so that the Fourier truncation error stays sub-dominant. A practical rule that worked in the original scan is
+
+\[
+N \approx \operatorname{round}\bigl(45\cdot(M/512)\bigr)\quad\text{for }\Delta=2,\qquad
+N \approx \operatorname{round}\bigl(30\cdot(M/512)\bigr)\quad\text{for }\Delta=3.
+\]
+
+(You can also keep \(N\) fixed at a generously large value if memory permits; the difference will show up only in the residual.)
+
+### Quantities to record for every \((M,\Delta)\)
+
+| symbol | meaning | expected continuum behaviour |
+|--------|---------|------------------------------|
+| `err` | TBA residual | \(\to0\) (ideally exponentially or as a high power of \(1/M\)) |
+| `mag` | total magnetisation | already exact \(1/2\) to machine precision; monitor only as sanity check |
+| `en` | energy density | \(\to-\Delta/2\) from below; absolute error \(\delta E(M)\) |
+| `vmax` | max Néel velocity | \(\to v_\infty(\Delta)\) |
+| `ratio` | \(v_\mathrm{max}/v_\mathrm{kink}\) | \(\to r_\infty(\Delta)<1\) |
+| `pair` | \(2v_\mathrm{max}\) | \(\to 2v_\infty\) |
+
+### Extrapolation ansatz
+
+Because the underlying discretisation is a Fourier / Nyström-type method on a compact rapidity interval, the leading error is typically of the form
+
+\[
+O\bigl(e^{-cM}\bigr)\qquad\text{or}\qquad O(M^{-k})\quad\text{with }k\gtrsim4\text{--}6.
+\]
+
+In practice the safest procedure is:
+
+1. Plot \(\delta E(M)\), \(v_\mathrm{max}(M)\) and \(\mathrm{ratio}(M)\) versus \(1/M\).
+2. Fit the three largest \(M\) values to a pure power law
+   \[
+   A + B\,M^{-p}
+   \]
+   (let \(p\) float or fix \(p=4,6,8\)).
+3. Cross-check with a pure exponential
+   \[
+   A + B\,e^{-cM}.
+   \]
+4. Quote the extrapolated continuum value together with the spread between the two ansätze as a conservative uncertainty.
+
+### Template driver (drop-in replacement for the original scan)
+
+```python
+import numpy as np, math, time, warnings
+warnings.filterwarnings('ignore')
+from tba_check import build
+from tba_vel import velocities
+import spacetime3d_experiment as m
+
+# continuum sequences
+runs = [
+    # Delta, list of (M,N)
+    (2.0, [(128,12),(192,18),(256,24),(384,36),(512,45),(768,68),(1024,90)]),
+    (3.0, [(128,8),(192,12),(256,16),(384,24),(512,30),(768,45),(1024,60)]),
+]
+
+rows = []
+for Delta, grid in runs:
+    print(f"\n=== continuum scan  Delta = {Delta}  (V = {2*Delta}) ===")
+    for M, N in grid:
+        t0 = time.time()
+        T = build(Delta, M, N)
+        vn, rt, g = velocities(T, T.theta)
+        en = sum(np.sum(-math.sinh(T.eta)*math.sinh(n*T.eta)
+                        /(math.cosh(n*T.eta)-np.cos(2*T.lam))*T.rho[n])*T.h
+                 for n in range(1,N+1))
+        mag = sum(n*np.sum(T.rho[n])*T.h for n in range(1,N+1))
+        vmax = max(np.abs(vn[n]).max() for n in range(1,N+1))
+        vac = m.kink_velocity(2*Delta)[0]
+        ratio = vmax/vac
+        print(f"M={M:4d} N={N:3d}:  residual {T.err:.1e}  "
+              f"mag {mag:.8f}  energy {en:.8f} (exact {-Delta/2:.5f})  "
+              f"v_max {vmax:.6f}  ratio {ratio:.6f}  "
+              f"[{time.time()-t0:.0f}s]", flush=True)
+        rows.append(dict(Delta=Delta, M=M, N=N, err=T.err, mag=mag,
+                         en=en, vmax=vmax, vac=vac, ratio=ratio))
+```
+
+After the runs finish, a short post-processing block can perform the actual extrapolations (polyfit or `scipy.optimize.curve_fit` on the last 3–4 points).
+
+### Expected outcome
+
+- For \(\Delta=2\) the residual should already be \(\lesssim10^{-12}\) by \(M=512\) and the continuum limit of the energy should be reached to better than \(10^{-7}\).
+- The velocity ratio will continue its slow climb toward a value slightly less than 1; the continuum correction \(\Delta v = v_\infty-v(M=512)\) is expected to be only a few parts in \(10^{-4}\) or smaller.
+- Any residual \(M\)-dependence that remains after \(M=1024\) is then a clean diagnostic of the rapidity-cutoff / Fourier truncation error rather than the spatial discretisation.

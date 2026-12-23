@@ -1,0 +1,49 @@
+cd /home/squire/w && cat > qp_mi.py <<'E'
+import numpy as np, math, pickle, warnings; warnings.filterwarnings('ignore')
+from tba_qp import qp_data
+import spacetime3d_experiment as m
+from big import onset_log
+ell = 2
+def mi_qp(weights, vels, dlam, r, t):
+    """sum over strings of int dlambda s(lambda) max(0, ell - |r - 2|v| t|)"""
+    return sum(np.sum(w * np.maximum(0.0, ell - np.abs(r - 2 * np.abs(v) * t))) * dlam for w, v in zip(weights, vels))
+# ---- calibration with exact free fermions (V = 0): s = ln 2 per mode, v = 2 sin k, measure dk / 2 pi
+k = (np.arange(4000) + 0.5) * 2 * math.pi / 4000 - math.pi; dk = 2 * math.pi / 4000 / (2 * math.pi)
+fr_t = np.arange(0, 6.01, 0.1); fr = m.free_mi_series(44, 15, [8, 12, 16], fr_t)
+print('V = 0: exact MI versus the quasiparticle formula (blocks of 2 sites):')
+for a, r in enumerate([8, 12, 16]):
+    q = np.array([mi_qp([math.log(2) * np.ones_like(k)], [2 * np.sin(k)], dk, r, t) for t in fr_t])
+    print(f'   r={r}: peak exact {fr[a].max():.3e} at t={fr_t[fr[a].argmax()]:.1f}; peak QP {q.max():.3e} at t={fr_t[q.argmax()]:.1f}; QP/exact peak ratio {q.max() / fr[a].max():.2f}')
+# ---- V = 4 from the TBA solution versus the MPS data
+T, vn, s = qp_data(2.0); N = T.N; W = [np.nan_to_num(s[n]) for n in range(1, N + 1)]; Vv = [vn[n] for n in range(1, N + 1)]
+MI = pickle.load(open('big_v4b.pkl', 'rb'))[1]; tt = np.arange(29) * 0.1; tq = np.arange(0, 5.01, 0.02)
+print('\nV = 4: MPS mutual information versus the quasiparticle formula built from the TBA densities and dressed velocities:')
+for r in (8, 12, 14, 16, 18):
+    q = np.array([mi_qp(W, Vv, T.h, r, t) for t in tq]); mp_ = MI[r - 2]
+    print(f'   r={r}: MPS peak {mp_.max():.2e} at t={tt[mp_.argmax()]:.1f};  QP peak {q.max():.2e} at t={tq[q.argmax()]:.2f}; ratio QP/MPS = {q.max() / mp_.max():.2f}')
+# where is the entanglement weight in velocity?
+vv = np.concatenate([np.abs(v) for v in Vv]); ww = np.concatenate(W) * T.h; o = np.argsort(vv); cw = np.cumsum(ww[o]) / ww.sum()
+print('\ncumulative entropy weight versus |v| (TBA, V = 4): ' + ', '.join(f'|v|<{x}: {np.interp(x, vv[o], cw):.3f}' for x in (1.0, 2.0, 3.0, 3.3, 3.5, 3.6)) + f';  v_max = {vv.max():.3f}')
+for frac in (1e-2, 1e-3, 1e-4): print(f'   fraction of the entropy weight at |v| > {(1 - frac) * vv.max():.3f}: ~ {1 - np.interp((1 - frac) * vv.max(), vv[o], cw):.2e}')
+E
+python3 qp_mi.py
+
+Response:
+
+V = 0: exact MI versus the quasiparticle formula (blocks of 2 sites):
+   r=8: peak exact 3.999e-01 at t=2.4; peak QP 4.689e-01 at t=2.1; QP/exact peak ratio 1.17
+   r=12: peak exact 3.132e-01 at t=3.4; peak QP 3.841e-01 at t=3.2; QP/exact peak ratio 1.23
+   r=16: peak exact 2.585e-01 at t=4.5; peak QP 3.340e-01 at t=4.2; QP/exact peak ratio 1.29
+
+V = 4: MPS mutual information versus the quasiparticle formula built from the TBA densities and dressed velocities:
+   r=8: MPS peak 1.70e-02 at t=1.3;  QP peak 2.26e-01 at t=1.16; ratio QP/MPS = 13.30
+   r=12: MPS peak 5.09e-03 at t=1.9;  QP peak 1.89e-01 at t=1.72; ratio QP/MPS = 37.07
+   r=14: MPS peak 2.88e-03 at t=2.2;  QP peak 1.76e-01 at t=2.00; ratio QP/MPS = 61.14
+   r=16: MPS peak 1.72e-03 at t=2.4;  QP peak 1.65e-01 at t=2.28; ratio QP/MPS = 96.08
+   r=18: MPS peak 1.03e-03 at t=2.7;  QP peak 1.57e-01 at t=2.56; ratio QP/MPS = 151.89
+
+cumulative entropy weight versus |v| (TBA, V = 4): |v|<1.0: 0.066, |v|<2.0: 0.228, |v|<3.0: 0.524, |v|<3.3: 0.649, |v|<3.5: 0.778, |v|<3.6: 0.897;  v_max = 3.628
+   fraction of the entropy weight at |v| > 3.592: ~ 1.18e-01
+   fraction of the entropy weight at |v| > 3.624: ~ 3.66e-02
+   fraction of the entropy weight at |v| > 3.628: ~ 1.05e-02
+

@@ -1,0 +1,33 @@
+cd /home/squire/w && cat > cut_entropy.py <<'E'
+import numpy as np, math, time, sys
+import mps_front as mf
+def cut_entropies(V, L, T, dt=0.05, snap=0.1, eps=1e-9, chimax=700):
+    st = mf.MPS(L); U = mf.gate(V, 1.0, dt); Uh = mf.gate(V, 1.0, dt / 2); Uhi = mf.gate(V, 1.0, -dt / 2); nper = int(round(snap / dt)); nsnap = int(round(T / snap))
+    st.layer_even(Uh, eps, chimax); out = [0.0]; bond = L // 2 - 1; t0 = time.time()
+    for k in range(1, nsnap + 1):
+        for _ in range(nper): st.layer_odd(U, eps, chimax); st.layer_even(U, eps, chimax)
+        cp = st.copy(); cp.layer_even(Uhi, eps, chimax); cp.move_to(bond)
+        a = cp.A[bond]; l, d, r = a.shape; sv = np.linalg.svd(a.reshape(l * d, r), compute_uv=False); w = sv ** 2; w = w[w > 1e-16]; out.append(float(-np.sum(w * np.log(w))))
+    return np.array(out), st
+if __name__ == '__main__':
+    V = float(sys.argv[1]); T = float(sys.argv[2]); t0 = time.time(); S, st = cut_entropies(V, 44, T); tt = np.arange(len(S)) * 0.1
+    np.save(f'cutS_V{V:g}.npy', S)
+    print(f'V={V}: max chi {st.chimax_seen} [{time.time()-t0:.0f}s]')
+    for lo, hi in [(0.4, 1.0), (1.0, 1.6), (1.6, 2.2), (2.2, 2.8)]:
+        w = (tt >= lo - 1e-9) & (tt <= hi + 1e-9)
+        if w.sum() > 2 and tt[-1] >= hi - 1e-9: print(f'   slope of the single-cut entropy over t = {lo}..{hi}: {np.polyfit(tt[w], S[w], 1)[0]:.4f}')
+E
+timeout 280 python3 cut_entropy.py 0 2.8; timeout 200 python3 cut_entropy.py 4 2.8
+
+Response:
+
+V=0.0: max chi 78 [4s]
+   slope of the single-cut entropy over t = 0.4..1.0: 0.8842
+   slope of the single-cut entropy over t = 1.0..1.6: 0.9040
+   slope of the single-cut entropy over t = 1.6..2.2: 0.9073
+   slope of the single-cut entropy over t = 2.2..2.8: 0.8916
+V=4.0: max chi 334 [86s]
+   slope of the single-cut entropy over t = 0.4..1.0: 1.0183
+   slope of the single-cut entropy over t = 1.0..1.6: 0.9051
+   slope of the single-cut entropy over t = 1.6..2.2: 0.8255
+   slope of the single-cut entropy over t = 2.2..2.8: 0.7780
