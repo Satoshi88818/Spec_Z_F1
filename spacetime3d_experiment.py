@@ -33,7 +33,7 @@ Parts
   tba        quench-action / TBA solution of the Neel -> gapped XXZ quench (Wouters et al. 2014, Brockmann et al. 2014): validated by the closed-form rho_1h, the magnetisation and energy
              sum rules and by the dressing on the ground state (exact kink velocity); gives the dressed string velocities, the light-cone speed of the quench state and the
              asymptotic entanglement growth rate
-  mpsfronts  OPTIONAL (not in the default run, ~3.5 min): matrix-product-state (TEBD) evolution of the Neel quench on 44 sites, validated against ED and the exact free-fermion result;
+  mpsfronts  OPTIONAL (not in the default run, ~4 min): matrix-product-state (TEBD) evolution of the Neel quench on 44 sites, validated against ED and the exact free-fermion result;
              mutual-information fronts out to r = 18 with a threshold relative to the peak MI (which removes the amplitude-decay bias), and the single-cut entanglement slope,
              both compared with the TBA prediction
   report     combine the saved results
@@ -1550,11 +1550,12 @@ def part_mpsfronts():
     # ---------------------------------------------------------------- (3) V = 4 and V = 3 production runs
     t0 = time.time(); MI4, st4, S4 = mps_quench_mi(44, 4.0, jA, rs, 2.8, cut=cutb); tm4 = np.arange(0, 29) * 0.1
     MI3, st3, _ = mps_quench_mi(44, 3.0, jA, rs, 2.6, cut=cutb); tm3 = np.arange(0, 27) * 0.1
+    MI25, st25, _ = mps_quench_mi(44, 2.5, jA, rs, 2.6, cut=cutb); tm25 = np.arange(0, 27) * 0.1
     out['production'] = dict(chi4=st4.chimax_seen, chi3=st3.chimax_seen, discarded=max(st4.discarded, st3.discarded), seconds=time.time() - t0)
     print(f"(3) L = 44: V = 4 to t = 2.8 (max bond dimension {st4.chimax_seen}) and V = 3 to t = 2.6 (max bond dimension {st3.chimax_seen}); largest discarded weight {max(st4.discarded, st3.discarded):.0e} per truncation; {time.time() - t0:.0f} s")
     # ---------------------------------------------------------------- (4) TBA prediction for the same quenches
-    tba4 = neel_tba(2.0, 512, 45); tba3 = neel_tba(1.5, 512, 60)
-    ratio_tba = {4: tba4['vmax'] / 2, 3: tba3['vmax'] / 2}; vac_ratio = {4: kink_velocity(4.0)[0] / 2, 3: kink_velocity(3.0)[0] / 2}
+    tba4 = neel_tba(2.0, 512, 45); tba3 = neel_tba(1.5, 512, 60); tba25 = neel_tba(1.25, 512, 90)
+    ratio_tba = {4: tba4['vmax'] / 2, 3: tba3['vmax'] / 2, 2.5: tba25['vmax'] / 2}; vac_ratio = {4: kink_velocity(4.0)[0] / 2, 3: kink_velocity(3.0)[0] / 2, 2.5: kink_velocity(2.5)[0] / 2}
     print(f"(4) TBA light-cone speed of the pair relative to free fermions: V = 4: {ratio_tba[4]:.3f} (vacuum kink pair {vac_ratio[4]:.3f}); V = 3: {ratio_tba[3]:.3f} (vacuum {vac_ratio[3]:.3f}); TBA single-cut entanglement rate at V = 4: {tba4['cut_rate']:.4f}")
     # ---------------------------------------------------------------- (5) absolute-threshold onset (the estimator used before): biased low at strong V because the MI at the front decays with distance
     tf = np.arange(0, 8.01, 0.05); fr = free_mi_series(44, jA, rs, tf); pk4 = MI4.max(axis=1); pk0 = fr.max(axis=1)
@@ -1565,11 +1566,12 @@ def part_mpsfronts():
     print("(6) front speed from onset at f x (peak MI at that r), windows " + str(W) + "  [windows whose distances have the peak inside the simulated time only]")
     rel = {}
     for f in (0.1, 0.3):
-        s0 = _relative_front_speeds(fr, tf, rs, f, W, 8.0); s4 = _relative_front_speeds(MI4, tm4, rs, f, W, 2.8); s3 = _relative_front_speeds(MI3, tm3, rs, f, W, 2.6)
-        r4 = [b_ / a_ for a_, b_ in zip(s0, s4) if not np.isnan(b_)]; r3 = [b_ / a_ for a_, b_ in zip(s0, s3) if not np.isnan(b_)]
-        rel[f] = dict(s0=s0, s4=s4, s3=s3, ratio4=float(np.mean(r4)), ratio3=float(np.mean(r3)), n4=len(r4), n3=len(r3))
+        s0 = _relative_front_speeds(fr, tf, rs, f, W, 8.0); s4 = _relative_front_speeds(MI4, tm4, rs, f, W, 2.8); s3 = _relative_front_speeds(MI3, tm3, rs, f, W, 2.6); s25 = _relative_front_speeds(MI25, tm25, rs, f, W, 2.6)
+        r4 = [b_ / a_ for a_, b_ in zip(s0, s4) if not np.isnan(b_)]; r3 = [b_ / a_ for a_, b_ in zip(s0, s3) if not np.isnan(b_)]; r25 = [b_ / a_ for a_, b_ in zip(s0, s25) if not np.isnan(b_)]
+        rel[f] = dict(s0=s0, s4=s4, s3=s3, s25=s25, ratio4=float(np.mean(r4)), ratio3=float(np.mean(r3)), ratio25=float(np.mean(r25)), n4=len(r4), n3=len(r3), n25=len(r25))
         print(f"    f = {f}: V = 0 exact {np.round(s0, 2).tolist()}; V = 4 {np.round(s4, 2).tolist()} -> mean ratio {np.mean(r4):.3f} (TBA {ratio_tba[4]:.3f}, vacuum {vac_ratio[4]:.3f}); "
-              f"V = 3 {np.round(s3, 2).tolist()} -> mean ratio {np.mean(r3):.3f} (TBA {ratio_tba[3]:.3f}, vacuum {vac_ratio[3]:.3f})")
+              f"V = 3 {np.round(s3, 2).tolist()} -> mean ratio {np.mean(r3):.3f} (TBA {ratio_tba[3]:.3f}, vacuum {vac_ratio[3]:.3f}); "
+              f"V = 2.5 {np.round(s25, 2).tolist()} -> mean ratio {np.mean(r25):.3f} (TBA {ratio_tba[2.5]:.3f}, vacuum {vac_ratio[2.5]:.3f})")
     out['relative'] = {str(k): v for k, v in rel.items()}
     # ---------------------------------------------------------------- (7) single-cut entanglement slope at V = 4: asymptote from the geometric decay of the window slopes
     sl = _slope_windows(S4, 0.1, [(0.4, 1.0), (1.0, 1.6), (1.6, 2.2), (2.2, 2.8)]); rho_ = (sl[3] - sl[2]) / (sl[2] - sl[1]); ext = sl[3] + (sl[3] - sl[2]) * rho_ / (1 - rho_)
@@ -1594,6 +1596,32 @@ def part_mpsfronts():
         ell_ratio[ell] = float(_qp_mi(Wt, Vv, hh, r, ell, tq3).max() / mi20.max())
     out['qp_vs_exact']['block_length_ratio'] = ell_ratio
     print(f"    ED (L = 20), gap 3: QP peak MI / exact peak MI for blocks of 2, 3, 4 sites: " + ', '.join(f'{ell_ratio[e]:.2f}' for e in (2, 3, 4)) + "  (free fermions: 1.0)")
+    # ---------------------------------------------------------------- (9) how the exact MI falls below the quasiparticle value with distance: ln(QP peak / exact pulse), its local slope and a matched-window fit
+    # The pulse is the FIRST local maximum of MI(r, t) (at strong V the MI also grows slowly afterwards, so the global maximum is the wrong quantity).
+    def _pulse(s, times, tmax):
+        kmax = int(round(tmax / 0.1)); top = s[:kmax + 1].max()
+        for k in range(1, kmax):
+            if s[k] > s[k - 1] and s[k] >= s[k + 1] and s[k] > 0.5 * top:
+                return s[k]
+        return float('nan')
+
+    def _ln_ratio(MI_, times, t_end, tb):
+        W_ = [np.nan_to_num(tb['s'][n]) for n in range(1, tb['T'].N + 1)]; V_ = [tb['vn'][n] for n in range(1, tb['T'].N + 1)]; lg = {}
+        for r in range(4, 17):
+            pk = _pulse(MI_[r - 2], times, t_end - 0.2)
+            if not np.isnan(pk):
+                lg[r] = math.log(_qp_mi(W_, V_, tb['T'].h, r, 2, tq).max() / pk)
+        return lg
+    xloc = {}
+    for V_, MI_, tm_, te_, tb in ((2.5, MI25, tm25, 2.6, tba25), (3.0, MI3, tm3, 2.6, tba3), (4.0, MI4, tm4, 2.8, tba4)):
+        lg = _ln_ratio(MI_, tm_, te_, tb); loc = {}
+        for a_ in (4, 6, 8, 10):
+            loc[a_] = 2.0 / (lg[a_ + 2] - lg[a_]) if (a_ in lg and a_ + 2 in lg) else float('nan')
+        rr_ = [r for r in lg if r <= 12]; pf = np.polyfit(rr_, [lg[r] for r in rr_], 1) if len(rr_) >= 5 else [float('nan'), 0.0]
+        xloc[V_] = dict(local=loc, fit_4_12=float(1 / pf[0]), n_fit=len(rr_), D1=0.5 - float(np.sum(tb['rho'][1]) * tb['T'].h), max_r=max(lg))
+    out['xi_local'] = {str(k): v for k, v in xloc.items()}
+    print("(9) ln(QP peak / exact pulse) for 2-site blocks: local decay length 2 / (slope) between r and r + 2, and the fitted length over r = 4..12; " +
+          '; '.join(f"V = {k:g}: r4-6 {v['local'][4]:.2f}, r6-8 {v['local'][6]:.2f}, r8-10 {v['local'][8]:.2f}, r10-12 {v['local'][10]:.2f}; fit {v['fit_4_12']:.2f} (n = {v['n_fit']})" for k, v in xloc.items()))
     # ---------------------------------------------------------------- checks
     check('mpsfronts', 'MPS reproduces ED mutual information (L = 18, V = 4): max |dMI| < 5e-3 and the onset speed within 1%', err < 5e-3 and abs(v_mps / v_ed - 1) < 0.01, f"max |dMI| {err:.1e}; speed {v_mps:.3f} vs {v_ed:.3f}")
     check('mpsfronts', 'MPS reproduces the exact free-fermion mutual information in the production geometry (L = 44, r up to 18, t <= 2): max |dMI| < 1e-3', d0 < 1e-3, f'{d0:.1e}')
@@ -1608,10 +1636,22 @@ def part_mpsfronts():
     check('mpsfronts', 'V = 4: the single-cut entanglement slope, extrapolated from the decaying window slopes, equals the TBA asymptotic rate within 10%', abs(ext / tba4['cut_rate'] - 1) < 0.10 and sl[0] > sl[1] > sl[2] > sl[3] > tba4['cut_rate'],
           f"slopes {', '.join(f'{x:.3f}' for x in sl)}; extrapolated {ext:.3f}; TBA {tba4['cut_rate']:.3f}")
     q_ = out['qp_vs_exact']
-    check('mpsfronts', 'V = 4, 2-site blocks: the exact MI equals the quasiparticle (TBA) MI times exp(-r/xi) with xi between 2.5 and 4.5 sites (ln of the ratio is linear in r, R^2 > 0.95)', 2.5 < q_['xi'] < 4.5 and q_['r2'] > 0.95, f"xi = {q_['xi']:.2f}, R^2 = {q_['r2']:.3f}; ratio {q_['ratio'][0]:.1f} at r = 4 to {q_['ratio'][-1]:.0f} at r = 17")
+    check('mpsfronts', 'V = 4, 2-site blocks: the exact MI falls ever further below the quasiparticle (TBA) value with distance: the ratio rises monotonically from under 3 at r = 4 to over 50 at r = 17 (it is not a single exponential, see (9))',
+          all(b_ > a_ for a_, b_ in zip(q_['ratio'], q_['ratio'][1:])) and q_['ratio'][0] < 3 and q_['ratio'][-1] > 50, f"ratio {q_['ratio'][0]:.1f} at r = 4 to {q_['ratio'][-1]:.0f} at r = 17")
     check('mpsfronts', 'the TBA time profile is right: the onset at 0.1 x peak agrees with the exact (MPS) one to within 0.08 time units at r = 8, 12, 16 (so the distance-dependent amplitude does not change the timing)', max(dev) < 0.08, ', '.join(f'{x:.3f}' for x in dev))
     lr_ = q_['block_length_ratio']
     check('mpsfronts', 'larger blocks approach the quasiparticle value: QP / exact peak MI (V = 4, gap 3, ED L = 20) falls with block length, 2 > 3 > 4 sites, and is below 2 for 4 sites', lr_[2] > lr_[3] > lr_[4] and lr_[4] < 2.0, ', '.join(f'{e}: {lr_[e]:.2f}' for e in (2, 3, 4)))
+    check('mpsfronts', 'V = 2.5 (a third interaction strength): the peak-relative front equals the TBA value within 4% and is closer to it than to the vacuum kink pair (11% higher)',
+          all(abs(rel[f]['ratio25'] / ratio_tba[2.5] - 1) < 0.04 and abs(rel[f]['ratio25'] - ratio_tba[2.5]) < abs(rel[f]['ratio25'] - vac_ratio[2.5]) for f in rel),
+          ', '.join(f"f = {f}: {rel[f]['ratio25']:.3f}" for f in rel) + f"; TBA {ratio_tba[2.5]:.3f}, vacuum {vac_ratio[2.5]:.3f}")
+    xl = out['xi_local']
+    check('mpsfronts', 'at short distance the exact MI falls below the QP value with the same local decay length for V = 2.5, 3, 4: 1.6 to 2.4 sites between r = 4 and 6', all(1.6 < xl[k]['local'][4] < 2.4 for k in xl),
+          ', '.join(f"V = {k}: {xl[k]['local'][4]:.2f}" for k in xl))
+    x4 = xl['4.0']['local']
+    check('mpsfronts', 'the decay slows with distance (ln of the ratio is concave in r): at V = 4 the local decay length at r = 8..12 is more than 1.5 x that at r = 4..6', 0.5 * (x4[8] + x4[10]) > 1.5 * x4[4], f"r4-6 {x4[4]:.2f}; r8-10 {x4[8]:.2f}, r10-12 {x4[10]:.2f}")
+    fits = [xl[k]['fit_4_12'] for k in ('2.5', '3.0', '4.0')]
+    check('mpsfronts', 'over the matched window r = 4..12 the fitted decay length increases with V (2.5 < 3 < 4); a relation xi ~ 1/(kink density) is NOT supported: xi x D1 changes by more than 20% over this range',
+          fits[0] < fits[1] < fits[2] and max(xl[k]['fit_4_12'] * xl[k]['D1'] for k in xl) > 1.2 * min(xl[k]['fit_4_12'] * xl[k]['D1'] for k in xl), ', '.join(f"V = {k}: xi {xl[k]['fit_4_12']:.2f}, xi x D1 {xl[k]['fit_4_12'] * xl[k]['D1']:.3f}" for k in xl))
     save('mpsfronts', out)
 
 
