@@ -1,0 +1,25 @@
+cd /home/squire/w && python3 - <<'E'
+s = open('big.py').read()
+old = "        st, MI, k0, tcum = pickle.load(open(path, 'rb'))\n"
+new = "        st, MI, k0, tcum = pickle.load(open(path, 'rb'))\n        if MI.shape[1] < nsnap + 1: MI = np.concatenate([MI, np.zeros((MI.shape[0], nsnap + 1 - MI.shape[1]))], axis=1)       # continue a shorter run\n"
+assert s.count(old) == 1; open('big.py', 'w').write(s.replace(old, new))
+E
+python3 - <<'E'
+import warnings; warnings.filterwarnings('ignore')
+import spacetime3d_experiment as m
+S = m.neel_tba(3.0, 512, 30); print(f'TBA V = 6: single-cut entanglement rate {S["cut_rate"]:.3f} (V = 4: 0.710; free 0.883); pair front {2 * S["vmax"]:.2f}')
+E
+cp big_v6.pkl big_v6_T26.pkl; (time timeout 290 python3 big.py v6 6.0 44 15 18 4.0 0.05 0.1 1e-9 215) 2>&1 | tail -9
+
+Response:
+
+TBA V = 6: single-cut entanglement rate 0.482 (V = 4: 0.710; free 0.883); pair front 7.67
+  t = 2.8: chi 333, discarded 1.0e-09, evolve 14.5s, MI 16.1s
+  t = 2.9: chi 368, discarded 1.0e-09, evolve 21.5s, MI 23.9s
+  t = 3.0: chi 408, discarded 1.0e-09, evolve 27.0s, MI 30.3s
+  t = 3.1: chi 455, discarded 1.0e-09, evolve 32.3s, MI 36.9s
+done up to snapshot 31 of 40
+
+real	3m46.941s
+user	3m42.920s
+sys	0m2.712s
