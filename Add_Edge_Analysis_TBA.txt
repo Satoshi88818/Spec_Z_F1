@@ -1,0 +1,98 @@
+cd /home/squire/w && cp spacetime3d_experiment.py spacetime3d_experiment_v9.py && cat > patch14.py <<'PYEOF'
+src = open('spacetime3d_experiment.py').read()
+def rep(old, new):
+    global src
+    assert src.count(old) == 1, ('missing/not unique', src.count(old), old[:80]); src = src.replace(old, new, 1)
+
+# ---------------------------------------------------------------- helpers (before part_tba)
+helpers = r'''def _tba_edge(S):
+    """Velocity-resolved entropy weight of the quench state: where the fastest modes sit (lambda*), the van Hove edge coefficient c (weight within delta of v_max is c sqrt(delta / v_max);
+    c = (2/pi) sqrt 2 = 0.900 for free fermions) and the shares of the entropy above given velocities."""
+    T = S['T']; N = T.N; lam, h = T.lam, T.h; v1 = np.abs(S['vn'][1]); s1 = np.nan_to_num(S['s'][1])
+    vv = np.concatenate([np.abs(S['vn'][n]) for n in range(1, N + 1)]); ww = np.concatenate([np.nan_to_num(S['s'][n]) for n in range(1, N + 1)]) * h; tot = ww.sum()
+    i = int(np.argmax(np.where(lam > 0, v1, 0.0))); sl = slice(i - 6, i + 7); p = np.polyfit(lam[sl], v1[sl], 2); lstar = -p[1] / (2 * p[0]); vm = np.polyval(p, lstar); curv = -2 * p[0]
+    c = 4 * float(np.interp(lstar, lam, s1)) * math.sqrt(2 * vm / curv) / tot
+    return dict(lam_star=float(lstar), curvature=float(curv), c=float(c), w_1pct=float(ww[vv > 0.99 * S['vmax']].sum() / tot), pred_1pct=float(c * math.sqrt(0.01)),
+                frac_90=float(ww[vv > 0.9 * S['vmax']].sum() / tot), frac_gt2=float(ww[vv > 2].sum() / tot), frac_gt3=float(ww[vv > 3].sum() / tot))
+
+
+def _qp_mi(weights, vels, dlam, r, ell, ts):
+    """Quasiparticle-picture mutual information of two blocks of ell sites whose left ends are r apart: sum_n int d lambda s_n(lambda) max(0, ell - |r - 2 |v_n| t|)."""
+    return np.array([sum(np.sum(w * np.maximum(0.0, ell - np.abs(r - 2 * np.abs(v) * t))) * dlam for w, v in zip(weights, vels)) for t in ts])
+
+
+'''
+rep("def part_tba():", helpers + "def part_tba():")
+
+edge_block = r'''    # velocity-resolved entropy weight near the maximum velocity
+    out['edge'] = []
+    for r_ in sorted(out['solutions'], key=lambda r_: r_['V']):
+        e_ = _tba_edge(sols[r_['Delta']]); e_['V'] = r_['V']; out['edge'].append(e_)
+    print("    entropy weight near the front (free fermions: edge coefficient 0.900; share above 0.9 v_max 0.287; no weight above 2):")
+    for e_ in out['edge']:
+        print(f"      V = {e_['V']:g}: fastest modes at lambda* = +-{e_['lam_star']:.3f}; edge coefficient c = {e_['c']:.3f}; weight within 1% of v_max {e_['w_1pct']:.4f} (van Hove c sqrt(0.01) = {e_['pred_1pct']:.4f});"
+              f" share above 0.9 v_max {e_['frac_90']:.3f}; above 2: {e_['frac_gt2']:.3f}; above 3: {e_['frac_gt3']:.3f}")
+'''
+rep("    # checks\n    s2 = out['solutions'][0]", edge_block + "    # checks\n    s2 = out['solutions'][0]")
+
+edge_checks = r'''    ed = out['edge']
+    check('tba', 'the entropy weight near v_max is a van Hove inverse-square-root edge: the analytic edge coefficient predicts the weight within 1% of v_max to within 5% (V = 3, 4, 6, 8)',
+          all(abs(e_['pred_1pct'] / e_['w_1pct'] - 1) < 0.05 for e_ in ed), ', '.join(f"V = {e_['V']:g}: {e_['w_1pct']:.4f} vs {e_['pred_1pct']:.4f}" for e_ in ed))
+    check('tba', 'the front is not depleted: the edge coefficient exceeds the free-fermion 0.900 and grows with V (modes near v_max carry more weight than for free fermions)', all(e_['c'] > 0.9 for e_ in ed) and all(b_['c'] > a_['c'] for a_, b_ in zip(ed, ed[1:])),
+          ', '.join(f"V = {e_['V']:g}: {e_['c']:.3f}" for e_ in ed))
+    check('tba', 'the share of the entropy above 0.9 v_max exceeds the free-fermion 0.287, and more than 65% of the entropy moves faster than the free-fermion maximum 2 (V = 3 ... 8)',
+          all(e_['frac_90'] > 0.287 and e_['frac_gt2'] > 0.65 for e_ in ed), ', '.join(f"V = {e_['V']:g}: {e_['frac_90']:.3f}, {e_['frac_gt2']:.3f}" for e_ in ed))
+'''
+rep("    save('tba', out)\n", edge_checks + "    save('tba', out)\n")
+
+# ---------------------------------------------------------------- mpsfronts: QP versus exact MI
+mps_block = r'''    # ---------------------------------------------------------------- (8) quasiparticle (TBA) mutual information versus the exact one: distance and block-length dependence
+    Wt = [np.nan_to_num(tba4['s'][n]) for n in range(1, tba4['T'].N + 1)]; Vv = [tba4['vn'][n] for n in range(1, tba4['T'].N + 1)]; hh = tba4['T'].h; tq = np.arange(0, 3.0001, 0.02)
+    rq = (4, 6, 8, 10, 12, 14, 16, 17); ratio_r = []
+    for r in rq:
+        ratio_r.append(float(_qp_mi(Wt, Vv, hh, r, 2, tq).max() / MI4[r - 2].max()))
+    pfit = np.polyfit(rq, np.log(ratio_r), 1); lr = np.log(ratio_r); r2_ = float(1 - np.sum((lr - np.polyval(pfit, rq)) ** 2) / np.sum((lr - lr.mean()) ** 2)); xi = 1 / pfit[0]
+    out['qp_vs_exact'] = dict(r=list(rq), ratio=ratio_r, xi=float(xi), r2=r2_)
+    print(f"(8) V = 4, 2-site blocks: QP peak MI / MPS peak MI at r = {rq}: " + ', '.join(f'{x:.1f}' for x in ratio_r) + f"; ln(ratio) is linear in r (R^2 = {r2_:.3f}): the exact MI carries an extra factor exp(-r/xi), xi = {xi:.2f} sites")
+    tq2 = np.arange(0, 3.0001, 0.01); dev = []
+    for r in (8, 12, 16):
+        cq = _qp_mi(Wt, Vv, hh, r, 2, tq2); o_q = onset_times_log(cq[None, :], tq2, 0.1 * cq.max())[0]; o_m = onset_times_log(MI4[r - 2][None, :], tm4, 0.1 * MI4[r - 2].max())[0]; dev.append(abs(o_q - o_m))
+    print(f"    onset time at 0.1 x peak, QP versus MPS, r = 8, 12, 16: differences {', '.join(f'{x:.3f}' for x in dev)} (time units)")
+    L20 = 20; q20 = quench_setup((L20,), 4.0); ps20 = evolve(q20, 2.4, 25); b20 = q20['basis']; t20 = np.linspace(0, 2.4, 25); tq3 = np.linspace(0, 2.4, 121); ell_ratio = {}
+    for ell in (2, 3, 4):
+        A20 = list(range(5, 5 + ell)); r = ell + 3; B20 = list(range(5 + r, 5 + r + ell))
+        mi20 = np.array([entropy_from_M(block_matrix(p, b20, A20, L20)) + entropy_from_M(block_matrix(p, b20, B20, L20)) - entropy_from_M(block_matrix(p, b20, A20 + B20, L20)) for p in ps20])
+        ell_ratio[ell] = float(_qp_mi(Wt, Vv, hh, r, ell, tq3).max() / mi20.max())
+    out['qp_vs_exact']['block_length_ratio'] = ell_ratio
+    print(f"    ED (L = 20), gap 3: QP peak MI / exact peak MI for blocks of 2, 3, 4 sites: " + ', '.join(f'{ell_ratio[e]:.2f}' for e in (2, 3, 4)) + "  (free fermions: 1.0)")
+'''
+rep("    # ---------------------------------------------------------------- checks\n    check('mpsfronts', 'MPS reproduces ED mutual information", mps_block + "    # ---------------------------------------------------------------- checks\n    check('mpsfronts', 'MPS reproduces ED mutual information")
+
+mps_checks = r'''    q_ = out['qp_vs_exact']
+    check('mpsfronts', 'V = 4, 2-site blocks: the exact MI equals the quasiparticle (TBA) MI times exp(-r/xi) with xi between 2.5 and 4.5 sites (ln of the ratio is linear in r, R^2 > 0.95)', 2.5 < q_['xi'] < 4.5 and q_['r2'] > 0.95, f"xi = {q_['xi']:.2f}, R^2 = {q_['r2']:.3f}; ratio {q_['ratio'][0]:.1f} at r = 4 to {q_['ratio'][-1]:.0f} at r = 17")
+    check('mpsfronts', 'the TBA time profile is right: the onset at 0.1 x peak agrees with the exact (MPS) one to within 0.08 time units at r = 8, 12, 16 (so the distance-dependent amplitude does not change the timing)', max(dev) < 0.08, ', '.join(f'{x:.3f}' for x in dev))
+    lr_ = q_['block_length_ratio']
+    check('mpsfronts', 'larger blocks approach the quasiparticle value: QP / exact peak MI (V = 4, gap 3, ED L = 20) falls with block length, 2 > 3 > 4 sites, and is below 2 for 4 sites', lr_[2] > lr_[3] > lr_[4] and lr_[4] < 2.0, ', '.join(f'{e}: {lr_[e]:.2f}' for e in (2, 3, 4)))
+'''
+rep("    save('mpsfronts', out)\n", mps_checks + "    save('mpsfronts', out)\n")
+open('spacetime3d_experiment.py', 'w').write(src)
+PYEOF
+python3 patch14.py && python3 -c "import ast;ast.parse(open('spacetime3d_experiment.py').read());print('syntax ok')" && (time timeout 295 python3 spacetime3d_experiment.py --part tba > tba2.log 2>&1; echo "exit=$?") 2>&1 | grep -E "real|exit"; grep -E "Traceback|Error" tba2.log; grep -A6 "entropy weight near the front" tba2.log | cut -c1-330; grep -E "\[(PASS|FAIL|WARN)\] .*(edge|front is not|share of the entropy)|^tba|TOTAL" tba2.log | cut -c1-330
+
+Response:
+
+syntax ok
+real	0m35.297s
+exit=0
+    entropy weight near the front (free fermions: edge coefficient 0.900; share above 0.9 v_max 0.287; no weight above 2):
+      V = 3: fastest modes at lambda* = +-0.713; edge coefficient c = 1.174; weight within 1% of v_max 0.1157 (van Hove c sqrt(0.01) = 0.1174); share above 0.9 v_max 0.340; above 2: 0.702; above 3: 0.340
+      V = 4: fastest modes at lambda* = +-0.771; edge coefficient c = 1.187; weight within 1% of v_max 0.1185 (van Hove c sqrt(0.01) = 0.1187); share above 0.9 v_max 0.370; above 2: 0.772; above 3: 0.476
+      V = 6: fastest modes at lambda* = +-0.782; edge coefficient c = 1.348; weight within 1% of v_max 0.1340 (van Hove c sqrt(0.01) = 0.1348); share above 0.9 v_max 0.415; above 2: 0.810; above 3: 0.596
+      V = 8: fastest modes at lambda* = +-0.784; edge coefficient c = 1.440; weight within 1% of v_max 0.1399 (van Hove c sqrt(0.01) = 0.1440); share above 0.9 v_max 0.442; above 2: 0.843; above 3: 0.640
+  [PASS] Delta = 2: the GTBA fixed point is converged (residual < 1e-10, N = 45 strings) -- 1.8e-15
+  [PASS] Delta = 2: rho_1h reproduces the closed form of Wouters et al. (Eq. 16) within 3e-4 (midpoint-rule error, shrinking as 1/M) -- 1.6e-04
+  [PASS] the entropy weight near v_max is a van Hove inverse-square-root edge: the analytic edge coefficient predicts the weight within 1% of v_max to within 5% (V = 3, 4, 6, 8) -- V = 3: 0.1157 vs 0.1174, V = 4: 0.1185 vs 0.1187, V = 6: 0.1340 vs 0.1348, V = 8: 0.1399 vs 0.1440
+  [PASS] the front is not depleted: the edge coefficient exceeds the free-fermion 0.900 and grows with V (modes near v_max carry more weight than for free fermions) -- V = 3: 1.174, V = 4: 1.187, V = 6: 1.348, V = 8: 1.440
+  [PASS] the share of the entropy above 0.9 v_max exceeds the free-fermion 0.287, and more than 65% of the entropy moves faster than the free-fermion maximum 2 (V = 3 ... 8) -- V = 3: 0.340, 0.702, V = 4: 0.370, 0.772, V = 6: 0.415, 0.810, V = 8: 0.442, 0.843
+tba          PASS 10  WARN 0  FAIL 0
+TOTAL: 115 passed, 0 warnings, 0 failed

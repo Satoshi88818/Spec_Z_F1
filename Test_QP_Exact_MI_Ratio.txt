@@ -1,0 +1,34 @@
+cd /home/squire/w && cat > edge3.py <<'E'
+import numpy as np, math, pickle, time, warnings; warnings.filterwarnings('ignore')
+import spacetime3d_experiment as m
+D = pickle.load(open('edge_sols.pkl', 'rb')); d = D[2.0]; N = d['N']; h = d['h']
+Wt = [np.nan_to_num(d['s'][n]) for n in range(1, N + 1)]; Vv = [d['vn'][n] for n in range(1, N + 1)]
+k = (np.arange(4000) + 0.5) * 2 * math.pi / 4000 - math.pi; dk = 1 / 4000
+def qp(weights, vels, dlam, r, ell, ts):
+    return np.array([sum(np.sum(w * np.maximum(0.0, ell - np.abs(r - 2 * np.abs(v) * t))) * dlam for w, v in zip(weights, vels)) for t in ts])
+L = 20; gap = 3; times = np.linspace(0, 2.4, 25); tq = np.linspace(0, 2.4, 121); res = {}
+for V in (0.0, 4.0):
+    t0 = time.time(); q = m.quench_setup((L,), V); psis = m.evolve(q, 2.4, 25); b = q['basis']
+    for ell in (1, 2, 3, 4):
+        A = list(range(5, 5 + ell)); r = ell + gap; B = list(range(5 + r, 5 + r + ell))
+        SA = np.array([m.entropy_from_M(m.block_matrix(p, b, A, L)) for p in psis]); SB = np.array([m.entropy_from_M(m.block_matrix(p, b, B, L)) for p in psis]); SAB = np.array([m.entropy_from_M(m.block_matrix(p, b, A + B, L)) for p in psis])
+        mi = SA + SB - SAB
+        qm = qp([math.log(2) * np.ones_like(k)], [2 * np.sin(k)], dk, r, ell, tq) if V == 0 else qp(Wt, Vv, h, r, ell, tq)
+        res[(V, ell)] = (mi.max(), times[mi.argmax()], qm.max(), tq[qm.argmax()])
+        print(f'V={V:g}, block length {ell}, gap {gap}: ED peak MI {mi.max():.3e} (t={times[mi.argmax()]:.1f});  QP peak {qm.max():.3e} (t={tq[qm.argmax()]:.2f});  QP/ED = {qm.max() / mi.max():.2f}', flush=True)
+    print(f'   [{time.time()-t0:.0f}s]')
+E
+timeout 290 python3 edge3.py
+
+Response:
+
+V=0, block length 1, gap 3: ED peak MI 1.656e-01 (t=1.3);  QP peak 2.357e-01 (t=1.08);  QP/ED = 1.42
+V=0, block length 2, gap 3: ED peak MI 5.783e-01 (t=1.5);  QP peak 5.924e-01 (t=1.38);  QP/ED = 1.02
+V=0, block length 3, gap 3: ED peak MI 9.516e-01 (t=1.7);  QP peak 9.895e-01 (t=1.68);  QP/ED = 1.04
+V=0, block length 4, gap 3: ED peak MI 1.377e+00 (t=2.1);  QP peak 1.407e+00 (t=1.98);  QP/ED = 1.02
+   [26s]
+V=4, block length 1, gap 3: ED peak MI 4.566e-02 (t=2.4);  QP peak 1.130e-01 (t=0.58);  QP/ED = 2.47
+V=4, block length 2, gap 3: ED peak MI 8.166e-02 (t=0.9);  QP peak 2.775e-01 (t=0.76);  QP/ED = 3.40
+V=4, block length 3, gap 3: ED peak MI 2.176e-01 (t=1.0);  QP peak 4.630e-01 (t=0.92);  QP/ED = 2.13
+V=4, block length 4, gap 3: ED peak MI 4.039e-01 (t=1.1);  QP peak 6.554e-01 (t=1.06);  QP/ED = 1.62
+   [25s]

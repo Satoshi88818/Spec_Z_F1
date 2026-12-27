@@ -1,0 +1,45 @@
+cd /home/squire/w && cat > edge5.py <<'E'
+import numpy as np, math, pickle, warnings; warnings.filterwarnings('ignore')
+import spacetime3d_experiment as m
+from big import onset_log
+D = pickle.load(open('edge_sols.pkl', 'rb')); d = D[2.0]; N = d['N']; h = d['h']
+Wt = [np.nan_to_num(d['s'][n]) for n in range(1, N + 1)]; Vv = [d['vn'][n] for n in range(1, N + 1)]
+rs = list(range(2, 19)); MI4 = pickle.load(open('big_v4b.pkl', 'rb'))[1]; tt = np.arange(29) * 0.1; tq = np.arange(0, 3.0001, 0.01)
+def qp(r, ell, ts): return np.array([sum(np.sum(w * np.maximum(0.0, ell - np.abs(r - 2 * np.abs(v) * t))) * h for w, v in zip(Wt, Vv)) for t in ts])
+QP = np.array([qp(r, 2, tq) for r in rs])
+print('onset time at f x peak (V = 4, r = 8, 12, 16): MPS (0.1 grid, log-linear) versus the QP curve (same shape test)')
+for r in (8, 12, 16):
+    a = r - 2; row = []
+    for f in (0.1, 0.3, 0.5, 0.9):
+        o_m = onset_log(MI4[a][None, :], tt, f * MI4[a].max())[0]; o_q = onset_log(QP[a][None, :], tq, f * QP[a].max())[0]; row.append(f'f={f}: MPS {o_m:.2f} / QP {o_q:.2f}')
+    print(f'   r = {r:2d}: ' + '; '.join(row) + f';  peak time MPS {tt[MI4[a].argmax()]:.1f} / QP {tq[QP[a].argmax()]:.2f}')
+W = [(4, 8), (6, 10), (8, 12), (10, 14), (12, 16)]
+def rel_speed(curves, times, f, valid):
+    on = np.array([onset_log(c[None, :], times, f * c.max())[0] if v else np.nan for c, v in zip(curves, valid)]); out = []
+    for lo, hi in W:
+        o = on[[r - 2 for r in range(lo, hi + 1)]]; out.append(m.front_speed(np.arange(lo, hi + 1), o)[0] if not np.isnan(o).any() else np.nan)
+    return out
+valid_m = [tt[MI4[a].argmax()] <= 2.6 + 1e-9 for a in range(len(rs))]; valid_q = [True] * len(rs)
+for f in (0.1, 0.3):
+    sm = rel_speed(MI4, tt, f, valid_m); sq = rel_speed(QP, tq, f, valid_q); print(f'peak-relative front speeds, f = {f}: MPS {np.round(sm, 2).tolist()}  |  QP (TBA) {np.round(sq, 2).tolist()}  |  TBA pair front 7.256')
+# absolute thresholds on the QP curves rescaled by exp(-r / xi): reproduces the low absolute-threshold speeds?
+xi = 3.38; QPs = np.array([QP[a] * math.exp(-(r - 4) / xi) / 1.0 for a, r in enumerate(rs)]); QPs *= MI4[4 - 2].max() / QPs[4 - 2].max()
+for thr in (1e-3, 1e-4):
+    ws = []
+    for lo, hi in [(4, 8), (8, 12), (12, 16)]:
+        o = onset_log(QPs[[r - 2 for r in range(lo, hi + 1)]], tq, thr); o_m = onset_log(MI4[[r - 2 for r in range(lo, hi + 1)]], tt, thr)
+        ws.append((m.front_speed(np.arange(lo, hi + 1), o)[0], m.front_speed(np.arange(lo, hi + 1), o_m)[0]))
+    print(f'absolute threshold {thr:g}, windows 4-8, 8-12, 12-16: QP x exp(-r/xi) -> ' + ', '.join(f'{a:.2f}' for a, b in ws) + '  |  MPS -> ' + ', '.join(f'{b:.2f}' for a, b in ws))
+E
+python3 edge5.py
+
+Response:
+
+onset time at f x peak (V = 4, r = 8, 12, 16): MPS (0.1 grid, log-linear) versus the QP curve (same shape test)
+   r =  8: f=0.1: MPS 0.90 / QP 0.89; f=0.3: MPS 1.02 / QP 0.95; f=0.5: MPS 1.09 / QP 1.01; f=0.9: MPS 1.24 / QP 1.10;  peak time MPS 1.3 / QP 1.17
+   r = 12: f=0.1: MPS 1.44 / QP 1.44; f=0.3: MPS 1.56 / QP 1.51; f=0.5: MPS 1.64 / QP 1.56; f=0.9: MPS 1.79 / QP 1.66;  peak time MPS 1.9 / QP 1.73
+   r = 16: f=0.1: MPS 1.96 / QP 1.99; f=0.3: MPS 2.09 / QP 2.06; f=0.5: MPS 2.17 / QP 2.11; f=0.9: MPS 2.34 / QP 2.21;  peak time MPS 2.4 / QP 2.28
+peak-relative front speeds, f = 0.1: MPS [7.75, 7.44, 7.39, 7.79, 7.79]  |  QP (TBA) [7.17, 7.21, 7.23, 7.23, 7.24]  |  TBA pair front 7.256
+peak-relative front speeds, f = 0.3: MPS [7.58, 7.21, 7.28, 7.66, 7.62]  |  QP (TBA) [7.14, 7.18, 7.21, 7.22, 7.23]  |  TBA pair front 7.256
+absolute threshold 0.001, windows 4-8, 8-12, 12-16: QP x exp(-r/xi) -> 7.04, 6.73, 6.11  |  MPS -> 6.41, 6.13, 5.80
+absolute threshold 0.0001, windows 4-8, 8-12, 12-16: QP x exp(-r/xi) -> 7.22, 7.15, 6.99  |  MPS -> 7.21, 6.74, 6.74
