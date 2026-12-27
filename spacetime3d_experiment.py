@@ -27,13 +27,18 @@ Parts
   walls      domain walls of the strongly interacting t-V model: on an odd ring a single '00' wall has the exact dispersion -2 t cos(Q) per two-site step, so it moves
              at 4 t (twice the free-fermion 2 t); spectrum, dynamics versus the exact one-wall problem, velocity versus V, particle-hole mirror; at finite V the
              wall is the kink of the gapped XXZ chain (Delta = V/2) with the exact Bethe-ansatz dispersion, checked against momentum-resolved ED down to V = 3
-  fronts     how the mutual-information front of the Neel quench depends on V, compared with the vacuum excitation velocity; a truncation ladder in the number of
-             nearest-neighbour pairs.  Records what is robust and, as an explicit warning, that dressing / mode content / estimator bias are not separated at these sizes
-  mpsfronts  OPTIONAL (not in the default run, ~2.5 min): matrix-product-state (TEBD) evolution of the V = 4 Neel quench on 44 sites, validated against ED and against the exact
-             free-fermion result, to follow the mutual-information front out to r = 18 and extrapolate its speed (the exact V = 0 case calibrates the extrapolation)
+  fronts     how the mutual-information front of the Neel quench (absolute-threshold onset estimator) depends on V, compared with the vacuum excitation velocity; a truncation
+             ladder in the number of nearest-neighbour pairs.  NOTE: with an absolute threshold the strong-V front reads too slow (the MI at the front decays fast with distance);
+             see tba and mpsfronts for the resolution
+  tba        quench-action / TBA solution of the Neel -> gapped XXZ quench (Wouters et al. 2014, Brockmann et al. 2014): validated by the closed-form rho_1h, the magnetisation and energy
+             sum rules and by the dressing on the ground state (exact kink velocity); gives the dressed string velocities, the light-cone speed of the quench state and the
+             asymptotic entanglement growth rate
+  mpsfronts  OPTIONAL (not in the default run, ~3.5 min): matrix-product-state (TEBD) evolution of the Neel quench on 44 sites, validated against ED and the exact free-fermion result;
+             mutual-information fronts out to r = 18 with a threshold relative to the peak MI (which removes the amplitude-decay bias), and the single-cut entanglement slope,
+             both compared with the TBA prediction
   report     combine the saved results
 
-Usage      python spacetime3d_experiment.py --part validate growth cones ground infinity modular interacting dynamics walls fronts report
+Usage      python spacetime3d_experiment.py --part validate growth cones ground infinity modular interacting dynamics walls fronts tba report
 Needs      numpy, scipy.   Results are written to ./spacetime3d_results/*.json
 """
 import argparse, json, math, os, time
@@ -1198,13 +1203,166 @@ def part_fronts():
     if vac:
         below = all(sp_[t][V] / sp_[t][0.0] < 0.9 * vac[V] / 2 for V in Vs[1:] for t in thrs)
         worst = max(sp_[t][V] / sp_[t][0.0] / (vac[V] / 2) for V in Vs[1:] for t in thrs)
-        check('fronts', 'the measured front ratio stays below the vacuum-excitation ratio at every V >= 1 (also in the gapless regime, V = 1, 2), by at least 10%', below, f'largest measured/vacuum = {worst:.2f}')
+        check('fronts', 'with ABSOLUTE thresholds the measured front ratio stays below the vacuum-excitation ratio at every V >= 1 by at least 10% (an estimator artefact at strong V: the MI at the front decays with distance, so a fixed threshold sits ever deeper in the tail; see tba and mpsfronts)', below, f'largest measured/vacuum = {worst:.2f}')
     d4 = max(abs(lad[4][t] / lad[None][t] - 1) for t in thrs)
     check('fronts', 'V = 4: keeping at most K = 4 adjacent pairs reproduces the full front ratio (within 4%): several simultaneous pairs generate it', d4 < 0.04, f'max difference {d4:.1%}; K = 3: ' + ', '.join(f"{lad[3][t]:.2f}" for t in thrs))
     check('fronts', 'a global cap of K = 1 pair is unphysical (non-local: apparent front > 20 x free), so a truncation ladder cannot give a dressing-free reference', min(lad[1][t] for t in thrs) > 20, ', '.join(f"{lad[1][t]:.0f}" for t in thrs))
-    check('fronts', 'the cause of the V = 4 front shortfall relative to the vacuum kink velocity (measured 1.25 to 1.37 vs 1.88) is identified (dressing vs mode content vs estimator bias)',
-          False, 'estimator bias is excluded as the main cause by the optional mpsfronts part (MPS out to r = 18: the extrapolated V = 4 front is 1.56 to 1.60 x free, vs 1.88 for the vacuum kink pair); dressing and mode content are NOT separated, and ED has no dressing-free reference', severity='warn')
     save('fronts', out)
+
+
+# =============================================================== part: tba (quench action / thermodynamic Bethe ansatz for the Neel quench, Delta = V/2 > 1)
+# H = J sum [S^x S^x + S^y S^y + Delta (S^z S^z - 1/4)], Delta = cosh(eta); our t-V chain has J = 2 t = 2, Delta = V/2.  String centres lambda in [-pi/2, pi/2).
+#   ln eta_n = d_n + s * [ln(1 + eta_{n-1}) + ln(1 + eta_{n+1})]   (eta_0 = 0),   rho_n^t = s * (rho_{n-1,h} + rho_{n+1,h})  (rho_{0,h} = delta),   rho_{n,h} = eta_n rho_n
+#   s(lambda) = (2 pi)^-1 sum_k exp(-2 i k lambda) / cosh(k eta);  d_n(lambda) = sum_k exp(-2 i k lambda) tanh(k eta)/k [(-1)^n - (-1)^k]   (Wouters et al., PRL 113, 117202)
+# Dressed velocities v_n = (e_n')^dr / (p_n')^dr = sinh(eta) g_n / rho_n^t, with g_n the dressing of a_n' (source s' in the decoupled equations); physical units J = 2.
+class _NeelTBA:
+    def __init__(self, Delta, M=512, N=45):
+        self.Delta = Delta; self.eta = math.acosh(Delta); self.M = M; self.N = N
+        self.lam = -math.pi / 2 + math.pi * (np.arange(M) + 0.5) / M; self.h = math.pi / M
+        eta = self.eta; k = np.arange(1, int(40 / eta) + 6)
+        self.s = lambda x: (1 + 2 * np.sum(np.cos(2 * k[:, None] * np.asarray(x).ravel()[None, :]) / np.cosh(k * eta)[:, None], axis=0)).reshape(np.shape(x)) / (2 * math.pi)
+        self.ds = lambda x: (-4 * np.sum(k[:, None] * np.sin(2 * k[:, None] * np.asarray(x).ravel()[None, :]) / np.cosh(k * eta)[:, None], axis=0)).reshape(np.shape(x)) / (2 * math.pi)
+        self.S = self.s(self.lam[:, None] - self.lam[None, :]) * self.h; self.s0 = self.s(self.lam); self.ds0 = self.ds(self.lam)
+        kk = np.arange(1, int(40 / (2 * eta)) + 40); g = 2.0 / (kk * (np.exp(2 * kk * eta) + 1)); cs = np.cos(2 * kk[:, None] * self.lam[None, :])     # the 1/k part of tanh(k eta)/k is summed in closed form
+
+        def dn(n):
+            sg = (-1) ** n; rest = -2 * np.sum(g[:, None] * cs * (sg - (-1.0) ** kk)[:, None], axis=0)
+            return 2 * (-sg * np.log(2 * np.abs(np.sin(self.lam))) + np.log(2 * np.cos(self.lam))) + rest + eta * (sg - 1)
+        self.d = [None] + [dn(n) for n in range(1, N + 2)]
+
+    def solve_eta(self, tol=1e-11, warm=3000, newton_iter=60):
+        """GTBA fixed point: Picard warm-up, then Newton-Krylov (the plain iteration is only marginally contracting)."""
+        from scipy.optimize import newton_krylov, NoConvergence
+        N, M = self.N, self.M
+
+        def G(x):
+            ln = [np.zeros(M)] + [x[(n - 1) * M:n * M] for n in range(1, N + 1)]
+            L1 = [np.zeros(M)] + [np.logaddexp(0.0, ln[n]) for n in range(1, N + 1)]; L1.append(2 * L1[N] - L1[N - 1])       # closure: linear extrapolation of ln(1 + eta_n)
+            return np.concatenate([self.d[n] + self.S @ (L1[n - 1] + L1[n + 1]) for n in range(1, N + 1)])
+        x = np.concatenate([self.d[n] for n in range(1, N + 1)])
+        for _ in range(warm):
+            x = 0.5 * x + 0.5 * G(x)
+        try:
+            x = newton_krylov(lambda y: y - G(y), x, f_tol=tol, maxiter=newton_iter, method='lgmres', inner_maxiter=60)
+        except NoConvergence as e:
+            x = np.asarray(e.args[0])
+        self.err = float(np.max(np.abs(x - G(x))))
+        self.eta_n = [None] + [np.exp(x[(n - 1) * M:n * M]) for n in range(1, N + 1)]
+
+    def dress(self, src, theta):
+        """x_n = s * ((1 - theta_{n-1}) x_{n-1} + (1 - theta_{n+1}) x_{n+1}) + delta_{n,1} src; src = s gives rho^t, src = s' gives the dressed a_n'."""
+        from scipy.sparse.linalg import LinearOperator, gmres
+        N, M = self.N, self.M; w = [None] + [1 - theta[n] for n in range(1, N + 1)]
+
+        def mv(v):
+            X = v.reshape(N, M); out = X.copy()
+            for n in range(1, N + 1):
+                acc = np.zeros(M)
+                if n > 1:
+                    acc += w[n - 1] * X[n - 2]
+                if n < N:
+                    acc += w[n + 1] * X[n]
+                out[n - 1] = X[n - 1] - self.S @ acc
+            return out.ravel()
+        rhs = np.zeros((N, M)); rhs[0] = src
+        sol, _ = gmres(LinearOperator((N * M, N * M), matvec=mv), rhs.ravel(), rtol=1e-12, atol=0, restart=200, maxiter=2000)
+        X = sol.reshape(N, M); return [None] + [X[n - 1] for n in range(1, N + 1)]
+
+
+def _tba_velocities(T, theta, rt=None):
+    rt = T.dress(T.s0, theta) if rt is None else rt; g = T.dress(T.ds0, theta); sh = math.sinh(T.eta)
+    return [None] + [np.where(rt[n] > 1e-250, sh * g[n] / np.where(rt[n] > 1e-250, rt[n], 1.0), 0.0) for n in range(1, T.N + 1)], rt
+
+
+def neel_tba(Delta, M=512, N=45):
+    """Solve the Neel-quench saddle point and return the quantities needed for the light cone and the entanglement growth."""
+    T = _NeelTBA(Delta, M, N); T.solve_eta()
+    theta = [None] + [1 / (1 + T.eta_n[n]) for n in range(1, N + 1)]; rt = T.dress(T.s0, theta)
+    rho = [None] + [theta[n] * rt[n] for n in range(1, N + 1)]; rho_h = [None] + [rt[n] - rho[n] for n in range(1, N + 1)]
+    vn, _ = _tba_velocities(T, theta, rt)
+    yy = lambda th: -th * np.log(np.clip(th, 1e-300, 1)) - (1 - th) * np.log(np.clip(1 - th, 1e-300, 1))
+    s = [None] + [rt[n] * yy(theta[n]) for n in range(1, N + 1)]                     # Yang-Yang entropy density of string n
+    a1 = math.sinh(T.eta) / (math.pi * (math.cosh(T.eta) - np.cos(2 * T.lam)))
+    closed = math.pi ** 2 * a1 ** 3 * np.sin(2 * T.lam) ** 2 / (math.pi ** 2 * a1 ** 2 * np.sin(2 * T.lam) ** 2 + math.cosh(T.eta) ** 2)    # PRL Eq. (16)
+    mag = sum(n * np.sum(rho[n]) * T.h for n in range(1, N + 1))
+    en = sum(np.sum(-math.sinh(T.eta) * math.sinh(n * T.eta) / (math.cosh(n * T.eta) - np.cos(2 * T.lam)) * rho[n]) * T.h for n in range(1, N + 1))
+    vmax_n = [float(np.abs(vn[n]).max()) for n in range(1, N + 1)]
+    rate = sum(np.sum(2 * np.abs(vn[n]) * np.nan_to_num(s[n])) * T.h for n in range(1, N + 1))        # entanglement growth of a block with two boundaries; a single cut grows at half of this
+    return dict(T=T, theta=theta, rt=rt, rho=rho, vn=vn, s=s, residual=T.err, closed_err=float(np.abs(rho_h[1] - closed).max()), magnetisation=float(mag), energy=float(en),
+                vmax=max(vmax_n), vmax_n=vmax_n, rate_block=float(rate), cut_rate=float(rate / 2), yy_per_site=float(sum(np.sum(np.nan_to_num(s[n])) * T.h for n in range(1, N + 1))))
+
+
+def _tba_edge(S):
+    """Velocity-resolved entropy weight of the quench state: where the fastest modes sit (lambda*), the van Hove edge coefficient c (weight within delta of v_max is c sqrt(delta / v_max);
+    c = (2/pi) sqrt 2 = 0.900 for free fermions) and the shares of the entropy above given velocities."""
+    T = S['T']; N = T.N; lam, h = T.lam, T.h; v1 = np.abs(S['vn'][1]); s1 = np.nan_to_num(S['s'][1])
+    vv = np.concatenate([np.abs(S['vn'][n]) for n in range(1, N + 1)]); ww = np.concatenate([np.nan_to_num(S['s'][n]) for n in range(1, N + 1)]) * h; tot = ww.sum()
+    i = int(np.argmax(np.where(lam > 0, v1, 0.0))); sl = slice(i - 6, i + 7); p = np.polyfit(lam[sl], v1[sl], 2); lstar = -p[1] / (2 * p[0]); vm = np.polyval(p, lstar); curv = -2 * p[0]
+    c = 4 * float(np.interp(lstar, lam, s1)) * math.sqrt(2 * vm / curv) / tot
+    return dict(lam_star=float(lstar), curvature=float(curv), c=float(c), w_1pct=float(ww[vv > 0.99 * S['vmax']].sum() / tot), pred_1pct=float(c * math.sqrt(0.01)),
+                frac_90=float(ww[vv > 0.9 * S['vmax']].sum() / tot), frac_gt2=float(ww[vv > 2].sum() / tot), frac_gt3=float(ww[vv > 3].sum() / tot))
+
+
+def _qp_mi(weights, vels, dlam, r, ell, ts):
+    """Quasiparticle-picture mutual information of two blocks of ell sites whose left ends are r apart: sum_n int d lambda s_n(lambda) max(0, ell - |r - 2 |v_n| t|)."""
+    return np.array([sum(np.sum(w * np.maximum(0.0, ell - np.abs(r - 2 * np.abs(v) * t))) * dlam for w, v in zip(weights, vels)) for t in ts])
+
+
+def part_tba():
+    out = dict(solutions=[])
+    try:
+        import mpmath  # noqa: F401
+        have_mp = True
+    except ImportError:
+        have_mp = False
+    sols = {}
+    for Delta, N in ((2.0, 45), (1.5, 60), (3.0, 30), (4.0, 30)):
+        t0 = time.time(); S_ = neel_tba(Delta, 512, N); sols[Delta] = S_
+        vac = kink_velocity(2 * Delta)[0] if have_mp else float('nan')
+        out['solutions'].append(dict(Delta=Delta, V=2 * Delta, N=N, residual=S_['residual'], closed_err=S_['closed_err'], magnetisation=S_['magnetisation'], energy=S_['energy'], vmax=S_['vmax'], vacuum=vac,
+                                     front=2 * S_['vmax'], front_over_free=S_['vmax'] / 2, cut_rate=S_['cut_rate'], yy_per_site=S_['yy_per_site'], vmax_n=S_['vmax_n'][:6]))
+        print(f"Delta = {Delta:g} (V = {2 * Delta:g}), N = {N}: GTBA residual {S_['residual']:.0e}; closed-form rho_1h error {S_['closed_err']:.1e}; magnetisation {S_['magnetisation']:.6f}; energy/L {S_['energy']:.5f} (exact {-Delta / 2:.5f}) [{time.time() - t0:.0f} s]")
+    print("    maximum dressed velocity of the quench state (all strings), light-cone speed of a pair (2 v_max), and the vacuum kink velocity (Bethe ansatz):")
+    for r_ in out['solutions']:
+        print(f"      V = {r_['V']:g}: v_max = {r_['vmax']:.4f} (string 1; strings 2..4: " + ', '.join(f'{x:.2f}' for x in r_['vmax_n'][1:4]) + f"); pair front {r_['front']:.3f} = {r_['front_over_free']:.3f} x free; vacuum {r_['vacuum']:.4f}; ratio {r_['vmax'] / r_['vacuum']:.4f};"
+              f" Yang-Yang entropy/site {r_['yy_per_site']:.4f}; single-cut entanglement rate {r_['cut_rate']:.4f}")
+    # N-independence and the dressing on the ground state (exact kink velocity), at Delta = 2
+    S30 = neel_tba(2.0, 512, 30); dN = abs(S30['vmax'] - sols[2.0]['vmax'])
+    out['n_independence'] = dN
+    if have_mp:
+        T = sols[2.0]['T']; vac_theta = [None, np.ones(T.M)] + [np.zeros(T.M) for _ in range(2, T.N + 1)]; vv, _ = _tba_velocities(T, vac_theta)
+        dv = abs(float(np.abs(vv[1]).max()) - kink_velocity(4.0)[0]); out['vacuum_dressing_error'] = dv
+        print(f"    ground-state dressing (1-strings filled): max |v_1| = {np.abs(vv[1]).max():.4f} vs exact kink velocity {kink_velocity(4.0)[0]:.4f}; N = 30 versus 45: dv_max = {dN:.1e}")
+    # velocity-resolved entropy weight near the maximum velocity
+    out['edge'] = []
+    for r_ in sorted(out['solutions'], key=lambda r_: r_['V']):
+        e_ = _tba_edge(sols[r_['Delta']]); e_['V'] = r_['V']; out['edge'].append(e_)
+    print("    entropy weight near the front (free fermions: edge coefficient 0.900; share above 0.9 v_max 0.287; no weight above 2):")
+    for e_ in out['edge']:
+        print(f"      V = {e_['V']:g}: fastest modes at lambda* = +-{e_['lam_star']:.3f}; edge coefficient c = {e_['c']:.3f}; weight within 1% of v_max {e_['w_1pct']:.4f} (van Hove c sqrt(0.01) = {e_['pred_1pct']:.4f});"
+              f" share above 0.9 v_max {e_['frac_90']:.3f}; above 2: {e_['frac_gt2']:.3f}; above 3: {e_['frac_gt3']:.3f}")
+    # checks
+    s2 = out['solutions'][0]
+    check('tba', 'Delta = 2: the GTBA fixed point is converged (residual < 1e-10, N = 45 strings)', s2['residual'] < 1e-10, f"{s2['residual']:.1e}")
+    check('tba', 'Delta = 2: rho_1h reproduces the closed form of Wouters et al. (Eq. 16) within 3e-4 (midpoint-rule error, shrinking as 1/M)', s2['closed_err'] < 3e-4, f"{s2['closed_err']:.1e}")
+    check('tba', 'sum rules at Delta = 1.5, 2, 3, 4: magnetisation 1/2 (within 1e-6) and energy -Delta/2 per site (within 1e-3)', all(abs(r_['magnetisation'] - 0.5) < 1e-6 and abs(r_['energy'] + r_['Delta'] / 2) < 1e-3 for r_ in out['solutions']),
+          ', '.join(f"Delta = {r_['Delta']:g}: {r_['magnetisation']:.6f}, {r_['energy']:.5f}" for r_ in out['solutions']))
+    check('tba', 'the light-cone speed does not depend on the number of strings kept (N = 30 versus 45, within 1e-3)', dN < 1e-3, f'{dN:.1e}')
+    if have_mp:
+        check('tba', 'dressing on the ground state reproduces the exact Bethe-ansatz kink velocity (within 1e-3): validates the velocity machinery independently of the Neel state', out['vacuum_dressing_error'] < 1e-3, f"{out['vacuum_dressing_error']:.1e}")
+        rat = [r_['vmax'] / r_['vacuum'] for r_ in sorted(out['solutions'], key=lambda r_: r_['V'])]
+        check('tba', 'the quench-state light cone is below the vacuum kink velocity by a dressing correction that shrinks with V (V = 3, 4, 6, 8: ratios increase and stay above 0.9)', all(b_ > a_ for a_, b_ in zip(rat, rat[1:])) and min(rat) > 0.9 and max(rat) < 1.0,
+              ', '.join(f'{x:.3f}' for x in rat))
+    ff = [r_['front_over_free'] for r_ in sorted(out['solutions'], key=lambda r_: r_['V'])]
+    check('tba', 'the pair front is 1.6 to 2 times the free-fermion front for V = 3 ... 8 and increases with V', all(b_ > a_ for a_, b_ in zip(ff, ff[1:])) and 1.6 < min(ff) and max(ff) < 2.0, ', '.join(f'{x:.3f}' for x in ff))
+    ed = out['edge']
+    check('tba', 'the entropy weight near v_max is a van Hove inverse-square-root edge: the analytic edge coefficient predicts the weight within 1% of v_max to within 5% (V = 3, 4, 6, 8)',
+          all(abs(e_['pred_1pct'] / e_['w_1pct'] - 1) < 0.05 for e_ in ed), ', '.join(f"V = {e_['V']:g}: {e_['w_1pct']:.4f} vs {e_['pred_1pct']:.4f}" for e_ in ed))
+    check('tba', 'the front is not depleted: the edge coefficient exceeds the free-fermion 0.900 and grows with V (modes near v_max carry more weight than for free fermions)', all(e_['c'] > 0.9 for e_ in ed) and all(b_['c'] > a_['c'] for a_, b_ in zip(ed, ed[1:])),
+          ', '.join(f"V = {e_['V']:g}: {e_['c']:.3f}" for e_ in ed))
+    check('tba', 'the share of the entropy above 0.9 v_max exceeds the free-fermion 0.287, and more than 65% of the entropy moves faster than the free-fermion maximum 2 (V = 3 ... 8)',
+          all(e_['frac_90'] > 0.287 and e_['frac_gt2'] > 0.65 for e_ in ed), ', '.join(f"V = {e_['V']:g}: {e_['frac_90']:.3f}, {e_['frac_gt2']:.3f}" for e_ in ed))
+    save('tba', out)
 
 
 # =============================================================== part: mpsfronts (optional) -- TEBD / matrix product states
@@ -1324,17 +1482,21 @@ def mps_mutual_information(A, jA, rs):
     return out
 
 
-def mps_quench_mi(L, V, jA, rs, T, dt=0.05, snap=0.1, eps=1e-9, chimax=700):
-    """Neel quench of the t-V chain by TEBD (second order, merged half steps); returns MI[r, snapshot k] at t = k * snap and the final state."""
+def mps_quench_mi(L, V, jA, rs, T, dt=0.05, snap=0.1, eps=1e-9, chimax=700, cut=None):
+    """Neel quench of the t-V chain by TEBD (second order, merged half steps); returns MI[r, snapshot k] at t = k * snap, the final state and, if cut is a bond index, the entanglement
+    entropy across the bond (cut | cut + 1) at every snapshot."""
     st = _MPS(L); U = _mps_gate(V, dt); Uh = _mps_gate(V, dt / 2); Uhi = _mps_gate(V, -dt / 2); nper = int(round(snap / dt)); nsnap = int(round(T / snap))
-    MI = np.zeros((len(rs), nsnap + 1)); st.layer_even(Uh, eps, chimax)
+    MI = np.zeros((len(rs), nsnap + 1)); Scut = np.zeros(nsnap + 1); st.layer_even(Uh, eps, chimax)
     for k in range(1, nsnap + 1):
         for _ in range(nper):
             st.layer_odd(U, eps, chimax); st.layer_even(U, eps, chimax)
         cp = st.copy(); cp.layer_even(Uhi, eps, chimax); mi = mps_mutual_information(cp.A, jA, rs)
-        for a, r in enumerate(rs):
-            MI[a, k] = mi[r]
-    return MI, st
+        for a_, r in enumerate(rs):
+            MI[a_, k] = mi[r]
+        if cut is not None:
+            cp.move_to(cut); a_ = cp.A[cut]; sv = np.linalg.svd(a_.reshape(-1, a_.shape[2]), compute_uv=False); w = sv ** 2; w = w[w > 1e-16]
+            Scut[k] = float(-np.sum(w * np.log(w)))
+    return (MI, st, Scut) if cut is not None else (MI, st)
 
 
 def onset_times_log(series, times, thr):
@@ -1347,6 +1509,24 @@ def onset_times_log(series, times, thr):
         j = int(idx[0]); a, c = max(s[j - 1], 1e-300), s[j]
         out.append(float(times[j - 1] + (math.log(thr) - math.log(a)) * (times[j] - times[j - 1]) / (math.log(c) - math.log(a))))
     return np.array(out)
+
+
+def _relative_front_speeds(MI, times, rs, f, W, t_end):
+    """Front speed from the onset of MI at a threshold f x (peak MI at that distance).  A distance is used only if its peak lies at least 0.2 before the end of the simulated window
+    (otherwise the 'peak' is truncated and the threshold too low).  Speeds are slopes of distance against onset time over the windows W."""
+    pk_t = times[MI.argmax(axis=1)]; on = np.full(len(rs), np.nan)
+    for a_, r in enumerate(rs):
+        if pk_t[a_] <= t_end - 0.2 + 1e-9:
+            on[a_] = onset_times_log(MI[a_][None, :], times, f * MI[a_].max())[0]
+    out = []
+    for lo, hi in W:
+        o = on[[r - 2 for r in range(lo, hi + 1)]]
+        out.append(front_speed(np.arange(lo, hi + 1), o)[0] if not np.isnan(o).any() else float('nan'))
+    return out
+
+
+def _slope_windows(S, snap, wins):
+    tt = np.arange(len(S)) * snap; return [float(np.polyfit(tt[(tt >= lo - 1e-9) & (tt <= hi + 1e-9)], S[(tt >= lo - 1e-9) & (tt <= hi + 1e-9)], 1)[0]) for lo, hi in wins]
 
 
 def part_mpsfronts():
@@ -1363,47 +1543,80 @@ def part_mpsfronts():
     out['validation']['ed'] = dict(max_err=err, speed_ed=v_ed, speed_mps=v_mps)
     print(f"(1) L = 18, V = 4, MPS (dt = 0.05) versus ED: max |dMI| = {err:.1e}; onset speed (threshold 1e-3, r = 4..8) {v_mps:.3f} versus {v_ed:.3f}")
     # ---------------------------------------------------------------- (2) V = 0 in the production geometry (L = 44, blocks (15,16) and (15+r, 16+r), r up to 18) versus the exact free-fermion result
-    rs = list(range(2, 19)); jA = 15; t2 = np.arange(0, 21) * 0.1
-    MI0, _ = mps_quench_mi(44, 0.0, jA, rs, 2.0); fr2 = free_mi_series(44, jA, rs, t2); d0 = float(np.abs(MI0 - fr2).max())
-    out['validation']['free'] = dict(max_err=d0)
-    print(f"(2) L = 44, V = 0, r = 2..18, t <= 2.0: MPS versus exact free fermions: max |dMI| = {d0:.1e}")
-    # ---------------------------------------------------------------- (3) V = 4 production run
-    t0 = time.time(); MI4, st = mps_quench_mi(44, 4.0, jA, rs, 2.8); tm = np.arange(0, 29) * 0.1
-    out['production'] = dict(chi=st.chimax_seen, discarded=st.discarded, seconds=time.time() - t0)
-    print(f"(3) L = 44, V = 4 to t = 2.8: max bond dimension {st.chimax_seen}, largest discarded weight {st.discarded:.0e} per truncation, {time.time() - t0:.0f} s")
-    # ---------------------------------------------------------------- (4) front speeds by distance window, extrapolated with v(r) = v_inf + c / r; windows are used only where the threshold is below 1/8 of the peak MI at the window's largest r
-    tf = np.arange(0, 6.01, 0.1); fr = free_mi_series(44, jA, rs, tf); peak = MI4.max(axis=1); vac = 2 * kink_velocity(4.0)[0]
-    W = [(4, 8), (6, 10), (8, 12), (10, 14), (12, 16), (14, 18)]
-    def wspeed(MI, times, thr, w):
-        o = onset_times_log(MI, times, thr)[[r - 2 for r in range(w[0], w[1] + 1)]]
-        return front_speed(np.arange(w[0], w[1] + 1), o)[0]
-    print(f"(4) peak MI of the V = 4 quench over t <= 2.8 at r = 8, 12, 14, 16, 18: " + ', '.join(f"{peak[r - 2]:.1e}" for r in (8, 12, 14, 16, 18)) + f";  vacuum kink pair velocity 2 x {vac / 2:.3f} = {vac:.3f}")
-    for thr in (3e-4, 1e-4):
-        ok = [w for w in W if peak[w[1] - 2] >= 8 * thr]; x = np.array([0.5 * (w[0] + w[1]) for w in ok])
-        y0 = np.array([wspeed(fr, tf, thr, w) for w in ok]); y4 = np.array([wspeed(MI4, tm, thr, w) for w in ok])
-        f0 = np.polyfit(1 / x, y0, 1); f4 = np.polyfit(1 / x, y4, 1)
-        out['windows'][f'{thr:g}'] = dict(windows=ok, v0=y0.tolist(), v4=y4.tolist(), v0_inf=float(f0[1]), v4_inf=float(f4[1]))
-        print(f"    threshold {thr:g}: windows {ok}\n        V = 0 exact: speeds {np.round(y0, 2).tolist()} -> extrapolated {f0[1]:.2f} (true 4);  V = 4 MPS: speeds {np.round(y4, 2).tolist()} -> extrapolated {f4[1]:.2f}"
-              f"  (= {f4[1] / f0[1]:.2f} x free, {f4[1] / vac:.2f} of the vacuum pair velocity)")
+    rs = list(range(2, 19)); jA = 15; t2 = np.arange(0, 21) * 0.1; cutb = 21
+    MI0, _, S0 = mps_quench_mi(44, 0.0, jA, rs, 2.0, cut=cutb); fr2 = free_mi_series(44, jA, rs, t2); d0 = float(np.abs(MI0 - fr2).max())
+    cut0 = _slope_windows(S0, 0.1, [(1.0, 2.0)])[0]; out['validation']['free'] = dict(max_err=d0, cut_slope=cut0)
+    print(f"(2) L = 44, V = 0, r = 2..18, t <= 2.0: MPS versus exact free fermions: max |dMI| = {d0:.1e}; single-cut entropy slope over t = 1..2: {cut0:.4f} (exact 4 ln2 / pi = {4 * LN2 / math.pi:.4f})")
+    # ---------------------------------------------------------------- (3) V = 4 and V = 3 production runs
+    t0 = time.time(); MI4, st4, S4 = mps_quench_mi(44, 4.0, jA, rs, 2.8, cut=cutb); tm4 = np.arange(0, 29) * 0.1
+    MI3, st3, _ = mps_quench_mi(44, 3.0, jA, rs, 2.6, cut=cutb); tm3 = np.arange(0, 27) * 0.1
+    out['production'] = dict(chi4=st4.chimax_seen, chi3=st3.chimax_seen, discarded=max(st4.discarded, st3.discarded), seconds=time.time() - t0)
+    print(f"(3) L = 44: V = 4 to t = 2.8 (max bond dimension {st4.chimax_seen}) and V = 3 to t = 2.6 (max bond dimension {st3.chimax_seen}); largest discarded weight {max(st4.discarded, st3.discarded):.0e} per truncation; {time.time() - t0:.0f} s")
+    # ---------------------------------------------------------------- (4) TBA prediction for the same quenches
+    tba4 = neel_tba(2.0, 512, 45); tba3 = neel_tba(1.5, 512, 60)
+    ratio_tba = {4: tba4['vmax'] / 2, 3: tba3['vmax'] / 2}; vac_ratio = {4: kink_velocity(4.0)[0] / 2, 3: kink_velocity(3.0)[0] / 2}
+    print(f"(4) TBA light-cone speed of the pair relative to free fermions: V = 4: {ratio_tba[4]:.3f} (vacuum kink pair {vac_ratio[4]:.3f}); V = 3: {ratio_tba[3]:.3f} (vacuum {vac_ratio[3]:.3f}); TBA single-cut entanglement rate at V = 4: {tba4['cut_rate']:.4f}")
+    # ---------------------------------------------------------------- (5) absolute-threshold onset (the estimator used before): biased low at strong V because the MI at the front decays with distance
+    tf = np.arange(0, 8.01, 0.05); fr = free_mi_series(44, jA, rs, tf); pk4 = MI4.max(axis=1); pk0 = fr.max(axis=1)
+    out['amplitude_decay'] = dict(v4=float(pk4[8 - 2] / pk4[18 - 2]), v0=float(pk0[8 - 2] / pk0[18 - 2]))
+    print(f"(5) peak MI at r = 8 divided by the peak at r = 18: V = 4: {out['amplitude_decay']['v4']:.1f}, exact V = 0: {out['amplitude_decay']['v0']:.1f}  -> a fixed threshold sits ever deeper in the tail at V = 4")
+    # ---------------------------------------------------------------- (6) threshold relative to the peak MI at each distance
+    W = [(4, 8), (6, 10), (8, 12), (10, 14), (12, 16)]
+    print("(6) front speed from onset at f x (peak MI at that r), windows " + str(W) + "  [windows whose distances have the peak inside the simulated time only]")
+    rel = {}
+    for f in (0.1, 0.3):
+        s0 = _relative_front_speeds(fr, tf, rs, f, W, 8.0); s4 = _relative_front_speeds(MI4, tm4, rs, f, W, 2.8); s3 = _relative_front_speeds(MI3, tm3, rs, f, W, 2.6)
+        r4 = [b_ / a_ for a_, b_ in zip(s0, s4) if not np.isnan(b_)]; r3 = [b_ / a_ for a_, b_ in zip(s0, s3) if not np.isnan(b_)]
+        rel[f] = dict(s0=s0, s4=s4, s3=s3, ratio4=float(np.mean(r4)), ratio3=float(np.mean(r3)), n4=len(r4), n3=len(r3))
+        print(f"    f = {f}: V = 0 exact {np.round(s0, 2).tolist()}; V = 4 {np.round(s4, 2).tolist()} -> mean ratio {np.mean(r4):.3f} (TBA {ratio_tba[4]:.3f}, vacuum {vac_ratio[4]:.3f}); "
+              f"V = 3 {np.round(s3, 2).tolist()} -> mean ratio {np.mean(r3):.3f} (TBA {ratio_tba[3]:.3f}, vacuum {vac_ratio[3]:.3f})")
+    out['relative'] = {str(k): v for k, v in rel.items()}
+    # ---------------------------------------------------------------- (7) single-cut entanglement slope at V = 4: asymptote from the geometric decay of the window slopes
+    sl = _slope_windows(S4, 0.1, [(0.4, 1.0), (1.0, 1.6), (1.6, 2.2), (2.2, 2.8)]); rho_ = (sl[3] - sl[2]) / (sl[2] - sl[1]); ext = sl[3] + (sl[3] - sl[2]) * rho_ / (1 - rho_)
+    out['cut_slope'] = dict(windows=sl, extrapolated=float(ext), tba=tba4['cut_rate'])
+    print(f"(7) V = 4 single-cut entropy slope over t = 0.4..1.0, 1.0..1.6, 1.6..2.2, 2.2..2.8: {', '.join(f'{x:.3f}' for x in sl)}; geometric extrapolation {ext:.3f}; TBA asymptotic rate {tba4['cut_rate']:.3f}")
+    # ---------------------------------------------------------------- (8) quasiparticle (TBA) mutual information versus the exact one: distance and block-length dependence
+    Wt = [np.nan_to_num(tba4['s'][n]) for n in range(1, tba4['T'].N + 1)]; Vv = [tba4['vn'][n] for n in range(1, tba4['T'].N + 1)]; hh = tba4['T'].h; tq = np.arange(0, 3.0001, 0.02)
+    rq = (4, 6, 8, 10, 12, 14, 16, 17); ratio_r = []
+    for r in rq:
+        ratio_r.append(float(_qp_mi(Wt, Vv, hh, r, 2, tq).max() / MI4[r - 2].max()))
+    pfit = np.polyfit(rq, np.log(ratio_r), 1); lr = np.log(ratio_r); r2_ = float(1 - np.sum((lr - np.polyval(pfit, rq)) ** 2) / np.sum((lr - lr.mean()) ** 2)); xi = 1 / pfit[0]
+    out['qp_vs_exact'] = dict(r=list(rq), ratio=ratio_r, xi=float(xi), r2=r2_)
+    print(f"(8) V = 4, 2-site blocks: QP peak MI / MPS peak MI at r = {rq}: " + ', '.join(f'{x:.1f}' for x in ratio_r) + f"; ln(ratio) is linear in r (R^2 = {r2_:.3f}): the exact MI carries an extra factor exp(-r/xi), xi = {xi:.2f} sites")
+    tq2 = np.arange(0, 3.0001, 0.01); dev = []
+    for r in (8, 12, 16):
+        cq = _qp_mi(Wt, Vv, hh, r, 2, tq2); o_q = onset_times_log(cq[None, :], tq2, 0.1 * cq.max())[0]; o_m = onset_times_log(MI4[r - 2][None, :], tm4, 0.1 * MI4[r - 2].max())[0]; dev.append(abs(o_q - o_m))
+    print(f"    onset time at 0.1 x peak, QP versus MPS, r = 8, 12, 16: differences {', '.join(f'{x:.3f}' for x in dev)} (time units)")
+    L20 = 20; q20 = quench_setup((L20,), 4.0); ps20 = evolve(q20, 2.4, 25); b20 = q20['basis']; t20 = np.linspace(0, 2.4, 25); tq3 = np.linspace(0, 2.4, 121); ell_ratio = {}
+    for ell in (2, 3, 4):
+        A20 = list(range(5, 5 + ell)); r = ell + 3; B20 = list(range(5 + r, 5 + r + ell))
+        mi20 = np.array([entropy_from_M(block_matrix(p, b20, A20, L20)) + entropy_from_M(block_matrix(p, b20, B20, L20)) - entropy_from_M(block_matrix(p, b20, A20 + B20, L20)) for p in ps20])
+        ell_ratio[ell] = float(_qp_mi(Wt, Vv, hh, r, ell, tq3).max() / mi20.max())
+    out['qp_vs_exact']['block_length_ratio'] = ell_ratio
+    print(f"    ED (L = 20), gap 3: QP peak MI / exact peak MI for blocks of 2, 3, 4 sites: " + ', '.join(f'{ell_ratio[e]:.2f}' for e in (2, 3, 4)) + "  (free fermions: 1.0)")
     # ---------------------------------------------------------------- checks
     check('mpsfronts', 'MPS reproduces ED mutual information (L = 18, V = 4): max |dMI| < 5e-3 and the onset speed within 1%', err < 5e-3 and abs(v_mps / v_ed - 1) < 0.01, f"max |dMI| {err:.1e}; speed {v_mps:.3f} vs {v_ed:.3f}")
     check('mpsfronts', 'MPS reproduces the exact free-fermion mutual information in the production geometry (L = 44, r up to 18, t <= 2): max |dMI| < 1e-3', d0 < 1e-3, f'{d0:.1e}')
-    wd = out['windows']
-    check('mpsfronts', 'the windowed-onset extrapolation is calibrated: for exact V = 0 it returns 4 within 3% at both thresholds', all(abs(wd[k]['v0_inf'] / 4 - 1) < 0.03 for k in wd), ', '.join(f"{k}: {wd[k]['v0_inf']:.2f}" for k in wd))
-    check('mpsfronts', 'V = 4: the measured speed does not increase with distance (last window below the first at both thresholds), i.e. the estimator approaches the front from above as for V = 0; '
-          'it falls more slowly than for V = 0',
-          all(wd[k]['v4'][-1] < wd[k]['v4'][0] for k in wd),
-          ', '.join(f"{k}: V = 4 {wd[k]['v4'][0]:.2f} -> {wd[k]['v4'][-1]:.2f} ({wd[k]['v4'][-1] / wd[k]['v4'][0] - 1:+.1%}), V = 0 {wd[k]['v0'][0]:.2f} -> {wd[k]['v0'][-1]:.2f} ({wd[k]['v0'][-1] / wd[k]['v0'][0] - 1:+.1%})" for k in wd))
-    check('mpsfronts', 'V = 4: the extrapolated front is faster than free fermions (> 1.4 x) ...', all(wd[k]['v4_inf'] / wd[k]['v0_inf'] > 1.4 for k in wd), ', '.join(f"{k}: {wd[k]['v4_inf'] / wd[k]['v0_inf']:.2f} x" for k in wd))
-    check('mpsfronts', '... but at least 10% slower than the vacuum kink pair (2 x 3.751): the shortfall is real, not an artefact of the (upward-biased) estimator', all(wd[k]['v4_inf'] < 0.9 * vac for k in wd),
-          ', '.join(f"{k}: {wd[k]['v4_inf']:.2f} = {wd[k]['v4_inf'] / vac:.2f} of {vac:.2f}" for k in wd))
-    check('mpsfronts', 'dressing by other excitations and the pair-creation spectrum (mode content) both lower the front below the vacuum value; MPS at these sizes does not separate them', False,
-          'a V-scan with the same MPS (density of excitations varies with V, but so does the creation spectrum) and the quench-state TBA are the remaining routes', severity='warn')
+    check('mpsfronts', 'V = 0: the single-cut entropy slope (t = 1..2) equals the exact 4 ln2/pi within 6%', abs(cut0 / (4 * LN2 / math.pi) - 1) < 0.06, f'{cut0:.4f} vs {4 * LN2 / math.pi:.4f}')
+    check('mpsfronts', 'the MI at the front decays strongly with distance at V = 4 (peak r = 8 / peak r = 18 > 10) but not for free fermions (< 3): the cause of the low reading of an absolute threshold',
+          out['amplitude_decay']['v4'] > 10 and out['amplitude_decay']['v0'] < 3, f"{out['amplitude_decay']['v4']:.1f} versus {out['amplitude_decay']['v0']:.1f}")
+    check('mpsfronts', 'peak-relative threshold: the exact V = 0 front is 4 within 6% in every window (f = 0.1, 0.3)', all(abs(x / 4 - 1) < 0.06 for f in rel for x in rel[f]['s0']), '; '.join(f"f = {f}: {np.round(rel[f]['s0'], 2).tolist()}" for f in rel))
+    check('mpsfronts', 'V = 4: the peak-relative front is 1.81 x free (the TBA light cone) within 5%, at f = 0.1 and 0.3', all(abs(rel[f]['ratio4'] / ratio_tba[4] - 1) < 0.05 for f in rel), ', '.join(f"f = {f}: {rel[f]['ratio4']:.3f} (n = {rel[f]['n4']} windows)" for f in rel) + f"; TBA {ratio_tba[4]:.3f}")
+    check('mpsfronts', 'V = 3: the peak-relative front equals the TBA value (within 4%) and is closer to it than to the vacuum kink pair (which is 6.9% higher)',
+          all(abs(rel[f]['ratio3'] / ratio_tba[3] - 1) < 0.04 and abs(rel[f]['ratio3'] - ratio_tba[3]) < abs(rel[f]['ratio3'] - vac_ratio[3]) for f in rel),
+          ', '.join(f"f = {f}: {rel[f]['ratio3']:.3f}" for f in rel) + f"; TBA {ratio_tba[3]:.3f}, vacuum {vac_ratio[3]:.3f}")
+    check('mpsfronts', 'V = 4: the single-cut entanglement slope, extrapolated from the decaying window slopes, equals the TBA asymptotic rate within 10%', abs(ext / tba4['cut_rate'] - 1) < 0.10 and sl[0] > sl[1] > sl[2] > sl[3] > tba4['cut_rate'],
+          f"slopes {', '.join(f'{x:.3f}' for x in sl)}; extrapolated {ext:.3f}; TBA {tba4['cut_rate']:.3f}")
+    q_ = out['qp_vs_exact']
+    check('mpsfronts', 'V = 4, 2-site blocks: the exact MI equals the quasiparticle (TBA) MI times exp(-r/xi) with xi between 2.5 and 4.5 sites (ln of the ratio is linear in r, R^2 > 0.95)', 2.5 < q_['xi'] < 4.5 and q_['r2'] > 0.95, f"xi = {q_['xi']:.2f}, R^2 = {q_['r2']:.3f}; ratio {q_['ratio'][0]:.1f} at r = 4 to {q_['ratio'][-1]:.0f} at r = 17")
+    check('mpsfronts', 'the TBA time profile is right: the onset at 0.1 x peak agrees with the exact (MPS) one to within 0.08 time units at r = 8, 12, 16 (so the distance-dependent amplitude does not change the timing)', max(dev) < 0.08, ', '.join(f'{x:.3f}' for x in dev))
+    lr_ = q_['block_length_ratio']
+    check('mpsfronts', 'larger blocks approach the quasiparticle value: QP / exact peak MI (V = 4, gap 3, ED L = 20) falls with block length, 2 > 3 > 4 sites, and is below 2 for 4 sites', lr_[2] > lr_[3] > lr_[4] and lr_[4] < 2.0, ', '.join(f'{e}: {lr_[e]:.2f}' for e in (2, 3, 4)))
     save('mpsfronts', out)
 
 
 def part_report():
-    d = {k: load(k) for k in ['validate', 'growth', 'cones', 'ground', 'infinity', 'modular', 'interacting', 'dynamics', 'walls', 'fronts', 'mpsfronts'] if os.path.exists(os.path.join(OUT, k + '.json'))}
+    d = {k: load(k) for k in ['validate', 'growth', 'cones', 'ground', 'infinity', 'modular', 'interacting', 'dynamics', 'walls', 'fronts', 'tba', 'mpsfronts'] if os.path.exists(os.path.join(OUT, k + '.json'))}
     d.get('modular', {}).pop('hop', None); d.get('modular', {}).pop('bw', None)
     if os.path.exists(os.path.join(OUT, 'checks.json')):
         d['checks'] = load('checks')
@@ -1414,7 +1627,7 @@ def part_report():
 
 if __name__ == '__main__':
     ap = argparse.ArgumentParser()
-    ap.add_argument('--part', nargs='+', default=['validate', 'growth', 'cones', 'ground', 'infinity', 'modular', 'interacting', 'dynamics', 'walls', 'fronts', 'report'])
+    ap.add_argument('--part', nargs='+', default=['validate', 'growth', 'cones', 'ground', 'infinity', 'modular', 'interacting', 'dynamics', 'walls', 'fronts', 'tba', 'report'])
     a = ap.parse_args()
     if os.path.exists(os.path.join(OUT, 'checks.json')) and a.part == ap.get_default('part'):
         os.remove(os.path.join(OUT, 'checks.json'))     # a full run starts a fresh record

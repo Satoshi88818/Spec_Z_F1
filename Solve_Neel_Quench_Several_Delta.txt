@@ -1,0 +1,16 @@
+cd /home/squire/w && cat > explore_edge.py <<'E'
+import numpy as np, math, time, pickle, warnings; warnings.filterwarnings('ignore')
+import spacetime3d_experiment as m
+sols = {}
+for Delta, N in ((1.5, 60), (2.0, 45), (3.0, 30), (4.0, 30)):
+    t0 = time.time(); S = m.neel_tba(Delta, 512, N); sols[Delta] = S; print(f'Delta={Delta}: solved [{time.time()-t0:.0f}s]  v_max {S["vmax"]:.4f}', flush=True)
+pickle.dump({D: dict(lam=S['T'].lam, h=S['T'].h, vn=S['vn'], s=S['s'], vmax=S['vmax'], N=S['T'].N) for D, S in sols.items()}, open('edge_sols.pkl', 'wb'))
+E
+timeout 250 python3 explore_edge.py
+
+Response:
+
+Delta=1.5: solved [14s]  v_max 3.3348
+Delta=2.0: solved [7s]  v_max 3.6279
+Delta=3.0: solved [8s]  v_max 3.8345
+Delta=4.0: solved [7s]  v_max 3.9067

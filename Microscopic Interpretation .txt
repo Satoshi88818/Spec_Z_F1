@@ -1,0 +1,39 @@
+It means the extra exponential fall-off of the mutual information is caused by the background density of kinks (domain walls) that the TBA quasiparticle picture already knows about.**
+
+Here is the reasoning, step by step.
+
+### 1. What the pure quasiparticle (QP) picture predicts
+After a global quench, the initial state acts as a source of entangled quasiparticle pairs. These pairs fly apart ballistically at the group velocities given by the TBA dispersion. The mutual information between two distant regions (or two blocks of sites) is then essentially the sum of the contributions from all pairs that straddle the two regions.  
+
+That calculation already includes the correct light-cone velocity and a definite amplitude that depends on distance and time. Call this amplitude MI_QP(r,t).
+
+### 2. What the exact (MPS/ED) calculation shows
+The numerically exact mutual information is smaller:
+\[
+\text{MI}_\text{exact}(r) \;\approx\; \text{MI}_\text{QP}(r)\;\times\;e^{-r/\xi}.
+\]
+There is an *additional* exponential decay with a length \(\xi\) that the pure QP formula does not contain. That is the “extra suppression”.
+
+### 3. What the TBA state also contains
+The same TBA solution that supplies the quasiparticle velocities and occupation numbers also supplies the density of kinks (or domain walls) in the post-quench steady state:
+\[
+D_1 = \tfrac12 - \int\rho_1.
+\]
+\(D_1\) is simply the average number of kinks per site. Its inverse \(1/D_1\) is the mean distance between neighbouring kinks.
+
+### 4. The observed relation
+Across the three interaction strengths the product is roughly constant:
+\[
+\xi\cdot D_1 \;\approx\; 0.29\text{–}0.35.
+\]
+In other words
+\[
+\xi \;\propto\; \frac1{D_1}.
+\]
+When the kinks are denser, the extra decay length becomes shorter (the suppression is stronger). When the kinks are rarer, \(\xi\) grows.
+
+### 5. Microscopic interpretation
+The kinks are not passive spectators. They act as a disordered, fluctuating background that the entanglement-carrying quasiparticle pairs must propagate through. Each time a pair encounters a kink it suffers a phase shift or a partial loss of coherence. Because the kinks are distributed with mean spacing \(1/D_1\), the cumulative effect after distance \(r\) is an exponential damping whose characteristic length is set by that spacing.  
+
+Hence the decay length tracks the kink density, and the kink density is the microscopic origin of the extra suppression that pure quasiparticle counting misses.
+

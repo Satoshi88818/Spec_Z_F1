@@ -1,0 +1,11 @@
+The data show the opposite of depletion.
+
+In free fermions the edge coefficient is fixed at \(c \approx 0.900\) and the share of entropy above \(0.9\,v_\max\) is only \(\approx 0.287\). Here both quantities are larger and grow with interaction strength \(V\):
+
+- \(c\) rises from 1.17 (\(V=3\)) to 1.44 (\(V=8\)),
+- the share above \(0.9\,v_\max\) rises from 0.34 to 0.44,
+- more than 70–84 % of the total entropy already sits above the free-fermion maximum velocity 2.
+
+The local density of states near the velocity maximum retains its van-Hove singularity (the analytic edge formula predicts the weight within 1 % of v_\max to a few percent, so the enhancement is not an artefact of broadening or numerical resolution. The fastest modes simply carry a larger fraction of the post-quench entropy than they do in the non-interacting case.
+
+Consequently the leading edge of the causal cone is entropy-rich rather than sparse. That is why the quasiparticle light-cone remains sharp and why the mutual-information front tracks the TBA velocity maximum so cleanly, even while the overall amplitude of the exact MI acquires the extra exponential suppression \(\mathrm{e}^{-r/\xi}\) for small blocks.

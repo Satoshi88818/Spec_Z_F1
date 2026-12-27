@@ -1,0 +1,46 @@
+cd /home/squire/w && cat > edge2.py <<'E'
+import numpy as np, math, pickle
+D = pickle.load(open('edge_sols.pkl', 'rb'))
+print('edge structure for string n = 1: |v_1(lambda)| has a maximum at lambda*; near it  v ~ v_max - |v\'\'| (lambda - lambda*)^2 / 2, so the weight within delta of v_max is')
+print('W(delta)/total = 2 maxima x 2 sqrt(2 delta / |v\'\'|) s(lambda*) / total  ->  c sqrt(delta / v_max).  Free fermions (v = 2 sin k, uniform weight): c = (2/pi) sqrt(2) = 0.900')
+for Delta in D:
+    d = D[Delta]; lam, h = d['lam'], d['h']; v1 = np.abs(d['vn'][1]); s1 = np.nan_to_num(d['s'][1]); N = d['N']; tot = sum(np.nan_to_num(d['s'][n]).sum() for n in range(1, N + 1)) * h
+    i = int(np.argmax(np.where(lam > 0, v1, 0))); l0 = lam[i]
+    sl = slice(i - 6, i + 7); p = np.polyfit(lam[sl], v1[sl], 2); lstar = -p[1] / (2 * p[0]); vm = np.polyval(p, lstar); curv = -2 * p[0]
+    s_star = np.interp(lstar, lam, s1); c = 4 * s_star * math.sqrt(2 * vm / curv) / tot
+    # numeric weight within delta of the maximum (all strings)
+    vv = np.concatenate([np.abs(d['vn'][n]) for n in range(1, N + 1)]); ww = np.concatenate([np.nan_to_num(d['s'][n]) for n in range(1, N + 1)]) * h
+    num = {dl: ww[vv > (1 - dl) * d['vmax']].sum() / tot for dl in (1e-3, 1e-2, 5e-2)}
+    print(f'V = {2 * Delta:g}: lambda* = {lstar:.3f} (and -lambda*), v_max {vm:.4f}, |v\'\'| = {curv:.3f}, s(lambda*) = {s_star:.4f} per unit lambda, entropy per site {tot:.4f} -> edge coefficient c = {c:.3f} (free 0.900)')
+    print('         numeric W(delta): ' + ', '.join(f'{dl:g}: {num[dl]:.4f} (c sqrt = {c * math.sqrt(dl):.4f})' for dl in num))
+print('\nprofile of the first string at Delta = 2 (V = 4): lambda, |v_1|/v_max, s_1(lambda), rho^t-weighted entropy density')
+d = D[2.0]; lam = d['lam']; v1 = np.abs(d['vn'][1]); s1 = np.nan_to_num(d['s'][1])
+for x in (0.05, 0.15, 0.3, 0.45, 0.6, 0.77, 0.9, 1.1, 1.3, 1.5):
+    j = int(np.argmin(np.abs(lam - x))); print(f'   lambda = {lam[j]:.2f}: |v|/v_max = {v1[j] / d["vmax"]:.3f}, s_1 = {s1[j]:.4f}')
+E
+python3 edge2.py
+
+Response:
+
+edge structure for string n = 1: |v_1(lambda)| has a maximum at lambda*; near it  v ~ v_max - |v''| (lambda - lambda*)^2 / 2, so the weight within delta of v_max is
+W(delta)/total = 2 maxima x 2 sqrt(2 delta / |v''|) s(lambda*) / total  ->  c sqrt(delta / v_max).  Free fermions (v = 2 sin k, uniform weight): c = (2/pi) sqrt(2) = 0.900
+V = 3: lambda* = 0.713 (and -lambda*), v_max 3.3348, |v''| = 3.837, s(lambda*) = 0.0783 per unit lambda, entropy per site 0.3518 -> edge coefficient c = 1.174 (free 0.900)
+         numeric W(delta): 0.001: 0.0385 (c sqrt = 0.0371), 0.01: 0.1157 (c sqrt = 0.1174), 0.05: 0.2495 (c sqrt = 0.2625)
+V = 4: lambda* = 0.771 (and -lambda*), v_max 3.6279, |v''| = 7.871, s(lambda*) = 0.0824 per unit lambda, entropy per site 0.2664 -> edge coefficient c = 1.187 (free 0.900)
+         numeric W(delta): 0.001: 0.0378 (c sqrt = 0.0375), 0.01: 0.1185 (c sqrt = 0.1187), 0.05: 0.2629 (c sqrt = 0.2655)
+V = 6: lambda* = 0.782 (and -lambda*), v_max 3.8345, |v''| = 12.042, s(lambda*) = 0.0696 per unit lambda, entropy per site 0.1648 -> edge coefficient c = 1.348 (free 0.900)
+         numeric W(delta): 0.001: 0.0466 (c sqrt = 0.0426), 0.01: 0.1340 (c sqrt = 0.1348), 0.05: 0.2939 (c sqrt = 0.3014)
+V = 8: lambda* = 0.784 (and -lambda*), v_max 3.9067, |v''| = 13.707, s(lambda*) = 0.0532 per unit lambda, entropy per site 0.1116 -> edge coefficient c = 1.440 (free 0.900)
+         numeric W(delta): 0.001: 0.0467 (c sqrt = 0.0455), 0.01: 0.1399 (c sqrt = 0.1440), 0.05: 0.3181 (c sqrt = 0.3220)
+
+profile of the first string at Delta = 2 (V = 4): lambda, |v_1|/v_max, s_1(lambda), rho^t-weighted entropy density
+   lambda = 0.05: |v|/v_max = 0.138, s_1 = 0.0239
+   lambda = 0.15: |v|/v_max = 0.383, s_1 = 0.1035
+   lambda = 0.30: |v|/v_max = 0.676, s_1 = 0.1640
+   lambda = 0.45: |v|/v_max = 0.870, s_1 = 0.1516
+   lambda = 0.60: |v|/v_max = 0.966, s_1 = 0.1187
+   lambda = 0.77: |v|/v_max = 1.000, s_1 = 0.0825
+   lambda = 0.90: |v|/v_max = 0.982, s_1 = 0.0607
+   lambda = 1.10: |v|/v_max = 0.869, s_1 = 0.0343
+   lambda = 1.30: |v|/v_max = 0.617, s_1 = 0.0152
+   lambda = 1.50: |v|/v_max = 0.180, s_1 = 0.0018

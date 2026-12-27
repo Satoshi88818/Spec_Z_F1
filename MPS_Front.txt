@@ -1,0 +1,23 @@
+cd /home/squire/w && (time timeout 298 python3 spacetime3d_experiment.py --part mpsfronts > mps4.log 2>&1; echo "exit=$?") 2>&1 | grep -E "real|exit"; grep -E "Traceback|Error" mps4.log; grep -A3 "^(8)" mps4.log | cut -c1-360; grep -E "\[(PASS|FAIL|WARN)\]|^mpsfronts|TOTAL" mps4.log | cut -c1-260
+
+Response:
+
+real	3m55.514s
+exit=0
+(8) V = 4, 2-site blocks: QP peak MI / MPS peak MI at r = (4, 6, 8, 10, 12, 14, 16, 17): 2.2, 5.8, 13.3, 22.0, 37.1, 61.1, 96.0, 124.9; ln(ratio) is linear in r (R^2 = 0.979): the exact MI carries an extra factor exp(-r/xi), xi = 3.38 sites
+    onset time at 0.1 x peak, QP versus MPS, r = 8, 12, 16: differences 0.015, 0.003, 0.035 (time units)
+    ED (L = 20), gap 3: QP peak MI / exact peak MI for blocks of 2, 3, 4 sites: 3.40, 2.13, 1.62  (free fermions: 1.0)
+  [PASS] MPS reproduces ED mutual information (L = 18, V = 4): max |dMI| < 5e-3 and the onset speed within 1% -- max |dMI| 2.8e-03; speed 6.421 vs 6.434
+  [PASS] MPS reproduces ED mutual information (L = 18, V = 4): max |dMI| < 5e-3 and the onset speed within 1% -- max |dMI| 2.8e-03; speed 6.421 vs 6.434
+  [PASS] MPS reproduces the exact free-fermion mutual information in the production geometry (L = 44, r up to 18, t <= 2): max |dMI| < 1e-3 -- 4.9e-04
+  [PASS] V = 0: the single-cut entropy slope (t = 1..2) equals the exact 4 ln2/pi within 6% -- 0.8974 vs 0.8825
+  [PASS] the MI at the front decays strongly with distance at V = 4 (peak r = 8 / peak r = 18 > 10) but not for free fermions (< 3): the cause of the low reading of an absolute threshold -- 16.4 versus 1.6
+  [PASS] peak-relative threshold: the exact V = 0 front is 4 within 6% in every window (f = 0.1, 0.3) -- f = 0.1: [4.14, 4.18, 4.12, 4.13, 4.12]; f = 0.3: [3.89, 4.06, 3.97, 3.99, 4.05]
+  [PASS] V = 4: the peak-relative front is 1.81 x free (the TBA light cone) within 5%, at f = 0.1 and 0.3 -- f = 0.1: 1.844 (n = 5 windows), f = 0.3: 1.872 (n = 5 windows); TBA 1.814
+  [PASS] V = 3: the peak-relative front equals the TBA value (within 4%) and is closer to it than to the vacuum kink pair (which is 6.9% higher) -- f = 0.1: 1.646, f = 0.3: 1.669; TBA 1.667, vacuum 1.782
+  [PASS] V = 4: the single-cut entanglement slope, extrapolated from the decaying window slopes, equals the TBA asymptotic rate within 10% -- slopes 1.018, 0.905, 0.825, 0.778; extrapolated 0.708; TBA 0.710
+  [PASS] V = 4, 2-site blocks: the exact MI equals the quasiparticle (TBA) MI times exp(-r/xi) with xi between 2.5 and 4.5 sites (ln of the ratio is linear in r, R^2 > 0.95) -- xi = 3.38, R^2 = 0.979; ratio 2.2 at r = 4 to 125 at r = 17
+  [PASS] the TBA time profile is right: the onset at 0.1 x peak agrees with the exact (MPS) one to within 0.08 time units at r = 8, 12, 16 (so the distance-dependent amplitude does not change the timing) -- 0.015, 0.003, 0.035
+  [PASS] larger blocks approach the quasiparticle value: QP / exact peak MI (V = 4, gap 3, ED L = 20) falls with block length, 2 > 3 > 4 sites, and is below 2 for 4 sites -- 2: 3.40, 3: 2.13, 4: 1.62
+mpsfronts    PASS 11  WARN 0  FAIL 0
+TOTAL: 118 passed, 0 warnings, 0 failed

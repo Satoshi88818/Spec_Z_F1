@@ -1,0 +1,57 @@
+cd /home/squire/w && cat > edge1.py <<'E'
+import numpy as np, math, pickle
+D = pickle.load(open('edge_sols.pkl', 'rb'))
+def dist(d):
+    lam, h, N = d['lam'], d['h'], d['N']
+    v = np.concatenate([np.abs(d['vn'][n]) for n in range(1, N + 1)]); w = np.concatenate([np.nan_to_num(d['s'][n]) for n in range(1, N + 1)]) * h
+    nn = np.concatenate([np.full(len(lam), n) for n in range(1, N + 1)]); return v, w, nn
+print('(a) where the weight sits: fraction of the Yang-Yang entropy with |v| above a given fraction of v_max, and the free-fermion value (V = 0: weight uniform in k, v = 2 sin k)')
+ks = (np.arange(200000) + 0.5) * 2 * math.pi / 200000 - math.pi; vf = np.abs(2 * np.sin(ks))
+fr = [0.5, 0.7, 0.8, 0.9, 0.95, 0.99]
+print('   |v| > x v_max :  ' + '  '.join(f'{x:>6}' for x in fr))
+print('   V = 0 (free)  :  ' + '  '.join(f'{np.mean(vf > x * 2):6.3f}' for x in fr))
+rows = {}
+for Delta in D:
+    v, w, nn = dist(D[Delta]); vm = D[Delta]['vmax']; tot = w.sum(); rows[Delta] = (v, w, nn, vm, tot)
+    print(f'   V = {2 * Delta:<2g} (Delta {Delta}) :  ' + '  '.join(f'{w[v > x * vm].sum() / tot:6.3f}' for x in fr) + f'    (v_max {vm:.3f}; entropy/site {tot:.4f})')
+print('\n(b) weight faster than the free-fermion maximum 2, and faster than 3:')
+for Delta in D:
+    v, w, nn, vm, tot = rows[Delta]; print(f'   V = {2 * Delta:g}: |v| > 2: {w[v > 2].sum() / tot:.3f};  |v| > 3: {w[v > 3].sum() / tot:.3f};  mean |v| (entropy weighted) {np.sum(v * w) / tot:.3f}; rms {math.sqrt(np.sum(v ** 2 * w) / tot):.3f}')
+print('\n(c) share of the entanglement growth rate (sum 2|v| s) carried by modes with |v| > x v_max:')
+for Delta in D:
+    v, w, nn, vm, tot = rows[Delta]; rt = np.sum(2 * v * w)
+    print(f'   V = {2 * Delta:g}: ' + ', '.join(f'>{x}: {np.sum(2 * v[v > x * vm] * w[v > x * vm]) / rt:.3f}' for x in (0.5, 0.8, 0.9, 0.95)) + f';  free fermions: ' + ', '.join(f'>{x}: {np.mean(2 * vf[vf > 2 * x] * 1) / np.mean(2 * vf) * np.mean(vf > 2 * x):.3f}' for x in (0.5, 0.8, 0.9, 0.95)))
+print('\n(d) strings: share of the entropy and of the entanglement rate, and each string\'s maximum |v|:')
+for Delta in D:
+    v, w, nn, vm, tot = rows[Delta]; rt = np.sum(2 * v * w)
+    print(f'   V = {2 * Delta:g}: ' + '; '.join(f'n={n}: entropy {w[nn == n].sum() / tot:.3f}, rate {np.sum(2 * v[nn == n] * w[nn == n]) / rt:.3f}, vmax {v[nn == n].max():.2f}' for n in (1, 2, 3)))
+E
+python3 edge1.py
+
+Response:
+
+(a) where the weight sits: fraction of the Yang-Yang entropy with |v| above a given fraction of v_max, and the free-fermion value (V = 0: weight uniform in k, v = 2 sin k)
+   |v| > x v_max :     0.5     0.7     0.8     0.9    0.95    0.99
+   V = 0 (free)  :   0.667   0.506   0.410   0.287   0.202   0.090
+   V = 3  (Delta 1.5) :   0.775   0.586   0.459   0.340   0.249   0.116    (v_max 3.335; entropy/site 0.3518)
+   V = 4  (Delta 2.0) :   0.816   0.615   0.511   0.370   0.263   0.118    (v_max 3.628; entropy/site 0.2664)
+   V = 6  (Delta 3.0) :   0.817   0.682   0.571   0.415   0.294   0.134    (v_max 3.834; entropy/site 0.1648)
+   V = 8  (Delta 4.0) :   0.848   0.715   0.604   0.442   0.318   0.140    (v_max 3.907; entropy/site 0.1116)
+
+(b) weight faster than the free-fermion maximum 2, and faster than 3:
+   V = 3: |v| > 2: 0.702;  |v| > 3: 0.340;  mean |v| (entropy weighted) 2.384; rms 2.531
+   V = 4: |v| > 2: 0.772;  |v| > 3: 0.476;  mean |v| (entropy weighted) 2.665; rms 2.814
+   V = 6: |v| > 2: 0.810;  |v| > 3: 0.596;  mean |v| (entropy weighted) 2.925; rms 3.070
+   V = 8: |v| > 2: 0.843;  |v| > 3: 0.640;  mean |v| (entropy weighted) 3.039; rms 3.178
+
+(c) share of the entanglement growth rate (sum 2|v| s) carried by modes with |v| > x v_max:
+   V = 3: >0.5: 0.898, >0.8: 0.602, >0.9: 0.460, >0.95: 0.343;  free fermions: >0.5: 0.866, >0.8: 0.600, >0.9: 0.436, >0.95: 0.312
+   V = 4: >0.5: 0.921, >0.8: 0.651, >0.9: 0.487, >0.95: 0.352;  free fermions: >0.5: 0.866, >0.8: 0.600, >0.9: 0.436, >0.95: 0.312
+   V = 6: >0.5: 0.919, >0.8: 0.701, >0.9: 0.526, >0.95: 0.379;  free fermions: >0.5: 0.866, >0.8: 0.600, >0.9: 0.436, >0.95: 0.312
+   V = 8: >0.5: 0.939, >0.8: 0.727, >0.9: 0.550, >0.95: 0.402;  free fermions: >0.5: 0.866, >0.8: 0.600, >0.9: 0.436, >0.95: 0.312
+
+(d) strings: share of the entropy and of the entanglement rate, and each string's maximum |v|:
+   V = 3: n=1: entropy 0.797, rate 0.871, vmax 3.33; n=2: entropy 0.111, rate 0.094, vmax 2.41; n=3: entropy 0.065, rate 0.028, vmax 1.57
+   V = 4: n=1: entropy 0.860, rate 0.925, vmax 3.63; n=2: entropy 0.089, rate 0.062, vmax 2.20; n=3: entropy 0.041, rate 0.012, vmax 1.09
+   V = 6: n=1: entropy 0.912, rate 0.965, vmax 3.83; n=2: entropy 0.065, rate 0.032, vmax 1.72; n=3: entropy 0.020, rate 0.003, vmax 0.57
+   V = 8: n=1: entropy 0.933, rate 0.979, vmax 3.91; n=2: entropy 0.054, rate 0.020, vmax 1.38; n=3: entropy 0.012, rate 0.001, vmax 0.34
