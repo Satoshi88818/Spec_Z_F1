@@ -1,0 +1,19 @@
+cd /home/squire/w && python3 - <<'E'
+import numpy as np, pickle
+print('MI(r = 4, t) at t = 0.6, 1.0, 1.4, 1.8, 2.2, 2.6:')
+for tag, V in (('v25', 2.5), ('v3', 3), ('v4b', 4), ('v6', 6)):
+    st, MI, k0, tc = pickle.load(open(f'big_{tag}.pkl', 'rb')); tt = np.arange(MI.shape[1]) * 0.1; s = MI[2]
+    print(f'  V = {V:g}: ' + ' '.join(f'{s[k]:.3f}' for k in (6, 10, 14, 18, 22, 26)) + f'   peak {s[:k0+1].max():.3f} at t = {tt[s[:k0+1].argmax()]:.1f}')
+E
+rm -f big_v5.pkl; (time timeout 200 python3 big.py v5 5.0 44 15 18 2.6 0.05 0.1 1e-9 170) 2>&1 | tail -3
+
+Response:
+
+MI(r = 4, t) at t = 0.6, 1.0, 1.4, 1.8, 2.2, 2.6:
+  V = 2.5: 0.088 0.230 0.026 0.015 0.009 0.007   peak 0.247 at t = 0.9
+  V = 3: 0.093 0.159 0.018 0.016 0.010 0.011   peak 0.199 at t = 0.9
+  V = 4: 0.094 0.078 0.038 0.048 0.044 0.050   peak 0.142 at t = 0.8
+  V = 6: 0.076 0.074 0.114 0.129 0.145 0.157   peak 0.168 at t = 3.1
+real	1m4.459s
+user	1m2.618s
+sys	0m1.568s

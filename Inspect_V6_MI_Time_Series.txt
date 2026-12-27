@@ -1,0 +1,21 @@
+cd /home/squire/w && python3 - <<'E'
+import numpy as np, pickle
+st, MI, k0, tc = pickle.load(open('big_v6.pkl', 'rb')); tt = np.arange(MI.shape[1]) * 0.1; print('snapshots', k0, ' chi', st.chimax_seen)
+print('V = 6: MI(r, t) for t = 1.4 ... 3.1 (every 0.1 from 1.4 in steps of 0.2 shown)')
+for r in (4, 5, 6, 7, 8, 10, 12):
+    s = MI[r - 2][:k0 + 1]; print(f'  r = {r:2d}: ' + ' '.join(f'{s[k]:.2e}' for k in range(14, k0 + 1, 2)) + f'   | peak so far {s.max():.2e} at t = {tt[s.argmax()]:.1f}')
+print('times:   ' + ' '.join(f'{tt[k]:8.1f}' for k in range(14, k0 + 1, 2)))
+E
+
+Response:
+
+snapshots 31  chi 455
+V = 6: MI(r, t) for t = 1.4 ... 3.1 (every 0.1 from 1.4 in steps of 0.2 shown)
+  r =  4: 1.14e-01 1.19e-01 1.29e-01 1.43e-01 1.45e-01 1.49e-01 1.57e-01 1.60e-01 1.64e-01   | peak so far 1.68e-01 at t = 3.1
+  r =  5: 7.30e-02 8.16e-02 8.99e-02 9.87e-02 1.04e-01 1.08e-01 1.12e-01 1.17e-01 1.21e-01   | peak so far 1.24e-01 at t = 3.1
+  r =  6: 4.73e-02 5.60e-02 6.21e-02 6.92e-02 7.49e-02 7.82e-02 8.26e-02 8.66e-02 9.02e-02   | peak so far 9.25e-02 at t = 3.1
+  r =  7: 3.40e-02 3.91e-02 4.33e-02 4.95e-02 5.36e-02 5.71e-02 6.14e-02 6.45e-02 6.75e-02   | peak so far 6.97e-02 at t = 3.1
+  r =  8: 2.46e-02 2.53e-02 2.99e-02 3.50e-02 3.80e-02 4.12e-02 4.51e-02 4.79e-02 5.06e-02   | peak so far 5.24e-02 at t = 3.1
+  r = 10: 1.07e-02 1.40e-02 1.52e-02 1.77e-02 1.96e-02 2.14e-02 2.41e-02 2.65e-02 2.85e-02   | peak so far 2.97e-02 at t = 3.1
+  r = 12: 2.30e-03 5.22e-03 8.37e-03 1.02e-02 1.06e-02 1.15e-02 1.29e-02 1.43e-02 1.59e-02   | peak so far 1.68e-02 at t = 3.1
+times:        1.4      1.6      1.8      2.0      2.2      2.4      2.6      2.8      3.0
